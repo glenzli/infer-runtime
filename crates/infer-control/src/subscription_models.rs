@@ -379,16 +379,16 @@ mod tests {
             .filter(|deployment| deployment.provider == "codex-subscription")
             .map(|deployment| config.model_builds[&deployment.build].model_id.clone())
             .collect::<BTreeSet<_>>();
-        let without_old_sol = all_models
+        let without_terra = all_models
             .iter()
-            .filter(|model| model.as_str() != "gpt-5.6-sol")
+            .filter(|model| model.as_str() != "gpt-6.1-terra")
             .cloned()
             .collect::<Vec<_>>();
         let fake = Arc::new(FakeCatalog {
             observations: Mutex::new(VecDeque::from([
-                Ok(without_old_sol.clone()),
+                Ok(without_terra.clone()),
                 Err(()),
-                Ok(without_old_sol),
+                Ok(without_terra),
                 Ok(all_models.into_iter().collect()),
             ])),
         });
@@ -399,15 +399,15 @@ mod tests {
         );
         models.refresh_if_due("codex-subscription").await;
         let snapshot = models.snapshot("codex-subscription").await.unwrap();
-        let old_sol = snapshot
+        let terra = snapshot
             .configured_deployments
             .iter()
-            .find(|model| model.model == "gpt-5.6-sol")
+            .find(|model| model.model == "gpt-6.1-terra")
             .unwrap();
-        assert_eq!(old_sol.presence, ModelPresence::MissingSuspected);
+        assert_eq!(terra.presence, ModelPresence::MissingSuspected);
         assert_eq!(
             models.unavailable_deployments().await,
-            BTreeSet::from(["codex_gpt_5_6_sol".into()])
+            BTreeSet::from(["codex_gpt_6_1_terra".into()])
         );
 
         models.invalidate("codex-subscription").await;
@@ -419,7 +419,7 @@ mod tests {
             .lock()
             .await
             .last_missing_unix_ms
-            .insert("gpt-5.6-sol".into(), 0);
+            .insert("gpt-6.1-terra".into(), 0);
         models.refresh_if_due("codex-subscription").await;
         let snapshot = models.snapshot("codex-subscription").await.unwrap();
         assert!(snapshot.observation_error);
@@ -427,7 +427,7 @@ mod tests {
             snapshot
                 .configured_deployments
                 .iter()
-                .find(|model| model.model == "gpt-5.6-sol")
+                .find(|model| model.model == "gpt-6.1-terra")
                 .unwrap()
                 .consecutive_missing_observations,
             1
@@ -440,7 +440,7 @@ mod tests {
             snapshot
                 .configured_deployments
                 .iter()
-                .find(|model| model.model == "gpt-5.6-sol")
+                .find(|model| model.model == "gpt-6.1-terra")
                 .unwrap()
                 .presence,
             ModelPresence::MissingConfirmed
@@ -483,7 +483,7 @@ mod tests {
             observations: Mutex::new(VecDeque::from([
                 Ok(Vec::new()),
                 Ok(Vec::new()),
-                Ok(vec!["gpt-5.6-sol".into()]),
+                Ok(vec!["gpt-6.1-terra".into()]),
             ])),
         });
         let provider: DynProvider = fake.clone();
@@ -518,7 +518,7 @@ mod tests {
             snapshot
                 .configured_deployments
                 .iter()
-                .find(|model| model.model == "gpt-5.6-sol")
+                .find(|model| model.model == "gpt-6.1-terra")
                 .unwrap()
                 .presence,
             ModelPresence::Available

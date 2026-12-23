@@ -6,8 +6,11 @@
 
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicU64, Ordering},
-    time::Instant,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use infer_core::{ObserverAccess, ObserverConfig};
@@ -17,14 +20,21 @@ use infer_observer::{
     STATUS_PROTOCOL_VERSION, now_rfc3339,
 };
 use infer_resource::{ModelLifecycleState, SystemPressureLevel, SystemPressureSnapshot};
+use infer_store::{OperatorBudgetSummary, StoreError, TelemetryBucket, TelemetryWindow};
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
-use super::{Runtime, RuntimeError};
+use super::{Runtime, RuntimeError, TelemetryRange, unix_time_ms};
+
+const OBSERVATION_TTL: Duration = Duration::from_secs(30);
+const RELIABILITY_WINDOW_SECONDS: u64 = 86_400;
 
 pub(super) struct ObserverRuntimeState {
     identity: ObserverIdentity,
     started: Instant,
     sequence: AtomicU64,
+    last_day: ObservationCache<TelemetryWindow>,
+    budget: ObservationCache<OperatorBudgetSummary>,
 }
 
 impl ObserverRuntimeState {
@@ -37,8 +47,50 @@ impl ObserverRuntimeState {
             ),
             started: Instant::now(),
             sequence: AtomicU64::new(0),
+            last_day: ObservationCache::new(),
+            budget: ObservationCache::new(),
         }
     }
+}
+
+struct ObservationCache<T> {
+    entry: Arc<Mutex<Option<(Instant, T)>>>,
+}
+
+impl<T: Clone + Send + 'static> ObservationCache<T> {
+    fn new() -> Self {
+        Self {
+            entry: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    async fn get(
+        &self,
+        load: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, RuntimeError> {
+        let mut entry = Arc::clone(&self.entry).lock_owned().await;
+        if let Some((loaded, value)) = entry.as_ref()
+            && loaded.elapsed() < OBSERVATION_TTL
+        {
+            return Ok(value.clone());
+        }
+        // A disconnected poll leaves an in-progress refresh responsible for
+        // publishing its result. Concurrent callers can reuse that refresh.
+        blocking_projection(move || {
+            let value = load()?;
+            *entry = Some((Instant::now(), value.clone()));
+            Ok(value)
+        })
+        .await
+    }
+}
+
+async fn blocking_projection<T: Send + 'static>(
+    load: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, RuntimeError> {
+    Ok(tokio::task::spawn_blocking(load)
+        .await
+        .map_err(|_| RuntimeError::ObservationTaskFailed)??)
 }
 
 impl Runtime {
@@ -62,19 +114,67 @@ impl Runtime {
         self.observer.identity.clone()
     }
 
+    /// Durable terminal counts and latency are shared by Console and Observer.
+    pub async fn telemetry(&self, range: TelemetryRange) -> Result<TelemetryWindow, RuntimeError> {
+        let (window_ms, bucket_width_ms) = range.dimensions();
+        if let Some(store) = self.store.clone() {
+            let load = move || store.telemetry_window(window_ms, bucket_width_ms);
+            return match range {
+                TelemetryRange::LastDay => self.observer.last_day.get(load).await,
+                _ => blocking_projection(load).await,
+            };
+        }
+        let ends_at_ms = unix_time_ms();
+        let starts_at_ms = ends_at_ms.saturating_sub(window_ms);
+        Ok(TelemetryWindow {
+            window_started_at_ms: starts_at_ms,
+            window_ends_at_ms: ends_at_ms,
+            bucket_width_ms,
+            buckets: (0..(window_ms / bucket_width_ms))
+                .map(|index| TelemetryBucket {
+                    started_at_ms: starts_at_ms + index * bucket_width_ms,
+                    succeeded: 0,
+                    failed: 0,
+                    cancelled: 0,
+                    expired: 0,
+                })
+                .collect(),
+            reliability: None,
+        })
+    }
+
+    pub async fn operator_budget_summary(&self) -> Result<OperatorBudgetSummary, RuntimeError> {
+        match self.store.clone() {
+            Some(store) => {
+                self.observer
+                    .budget
+                    .get(move || store.operator_budget_summary())
+                    .await
+            }
+            None => Ok(OperatorBudgetSummary::default()),
+        }
+    }
+
     pub async fn observer_snapshot(&self) -> Result<ObserverSnapshot, RuntimeError> {
         let captured_at = now_rfc3339();
         let metrics_snapshot = self.metrics().await;
         let providers = self.provider_snapshots();
         let resources = self.resource_snapshot().await;
-        let accounting = match &self.store {
-            Some(store) => store.accounting_summary()?,
-            None => infer_store::AccountingSummary::default(),
-        };
-        let daily_model_usage = match &self.store {
-            Some(store) => store.current_local_day_model_usage()?,
-            None => None,
-        };
+        let (accounting, daily_model_usage, reliability) = tokio::join!(
+            self.operator_budget_summary(),
+            async {
+                match self.store.clone() {
+                    Some(store) => {
+                        blocking_projection(move || store.current_local_day_model_usage()).await
+                    }
+                    None => Ok(None),
+                }
+            },
+            self.telemetry(TelemetryRange::LastDay),
+        );
+        let accounting = accounting?;
+        let daily_model_usage = daily_model_usage?;
+        let reliability = reliability.ok().and_then(|window| window.reliability);
 
         let active_attempts = metrics_snapshot
             .provider_queues
@@ -135,7 +235,7 @@ impl Runtime {
 
         let global_usd_limit = self.config.quota.global.max_usd;
         let budget_state = budget_state(
-            accounting.settled_usd + accounting.reserved_usd,
+            accounting.totals.amount_usd + accounting.reserved_usd,
             global_usd_limit,
         );
 
@@ -279,7 +379,7 @@ impl Runtime {
             metric(
                 "infer.budget.settled_usd",
                 MetricKind::Counter,
-                accounting.settled_usd,
+                accounting.totals.amount_usd,
             )
             .with_unit("usd"),
             metric(
@@ -294,6 +394,38 @@ impl Runtime {
                 accounting.active_reservations,
             ),
         ];
+        if let Some(window) = &reliability {
+            for (state, count) in [
+                ("succeeded", window.terminal.succeeded),
+                ("failed", window.terminal.failed),
+                ("cancelled", window.terminal.cancelled),
+                ("expired", window.terminal.expired),
+            ] {
+                metrics.push(window_metric(
+                    &format!("infer.workload.jobs_{state}_24h"),
+                    count,
+                ));
+            }
+            metrics.push(window_metric(
+                "infer.workload.success_latency_samples_24h",
+                window.success_latency.samples,
+            ));
+            if let Some(p95) = window.success_latency.p95_ms {
+                metrics.push(
+                    window_metric("infer.workload.success_latency_p95_24h", p95).with_unit("ms"),
+                );
+            }
+            if let Some(age) = window.reservations.oldest_age_ms {
+                metrics.push(
+                    metric(
+                        "infer.budget.oldest_reservation_age",
+                        MetricKind::Gauge,
+                        age,
+                    )
+                    .with_unit("ms"),
+                );
+            }
+        }
         if let Some(free_memory_percent) = resources.system_pressure.free_memory_percent {
             metrics.push(
                 metric(
@@ -355,12 +487,13 @@ impl Runtime {
                 },
                 "budget": {
                     "state": budget_state,
-                    "settled_usd": accounting.settled_usd,
-                    "settled_entries": accounting.settled_entries,
+                    "settled_usd": accounting.totals.amount_usd,
+                    "settled_entries": accounting.totals.entries,
                     "reserved_usd": accounting.reserved_usd,
                     "global_usd_limit": global_usd_limit,
                     "active_reservations": accounting.active_reservations
                 },
+                "reliability_24h": reliability,
                 "usage_daily": {
                     "schema": "infer-runtime.usage.daily",
                     "schema_version": "20260813.3",
@@ -392,6 +525,12 @@ impl Runtime {
 
 fn metric(id: &str, kind: MetricKind, value: impl Into<Value>) -> ObserverMetric {
     ObserverMetric::new(id, kind, value)
+}
+
+fn window_metric(id: &str, value: impl Into<Value>) -> ObserverMetric {
+    let mut metric = metric(id, MetricKind::Gauge, value);
+    metric.window_seconds = Some(RELIABILITY_WINDOW_SECONDS);
+    metric
 }
 
 fn pressure_name(level: SystemPressureLevel) -> &'static str {
@@ -447,8 +586,32 @@ fn issue(
 
 #[cfg(test)]
 mod tests {
-    use super::{PressureCondition, budget_state, pressure_condition};
+    use super::{
+        OBSERVATION_TTL, ObservationCache, PressureCondition, budget_state, pressure_condition,
+    };
     use infer_resource::{SystemPressureLevel, SystemPressureSnapshot};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::Instant,
+    };
+
+    #[tokio::test]
+    async fn concurrent_polls_share_cached_observation_until_it_expires() {
+        let cache = ObservationCache::new();
+        let calls = Arc::new(AtomicU64::new(0));
+        let refresh = || {
+            let calls = Arc::clone(&calls);
+            move || Ok(calls.fetch_add(1, Ordering::Relaxed) + 1)
+        };
+        let (first, concurrent) = tokio::join!(cache.get(refresh()), cache.get(refresh()));
+        assert_eq!(first.unwrap(), 1);
+        assert_eq!(concurrent.unwrap(), 1);
+        cache.entry.lock().await.as_mut().unwrap().0 = Instant::now() - OBSERVATION_TTL;
+        assert_eq!(cache.get(refresh()).await.unwrap(), 2);
+    }
 
     #[test]
     fn budget_summary_has_bounded_states() {

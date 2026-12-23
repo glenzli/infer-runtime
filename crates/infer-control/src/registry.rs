@@ -135,7 +135,8 @@ pub fn plan_candidates_with_queue(
             .is_some_and(|target| target.rank(deployment_id, &build.profile).is_some())
             && routing_grant
                 .is_some_and(|grant| grant.allows_named_deployment(deployment_id, &build.profile));
-        if (provider.kind == infer_core::ProviderKind::TrustedNode && routing_grant.is_none())
+        if (deployment.named_only && !named_target_is_explicitly_authorized)
+            || (provider.kind == infer_core::ProviderKind::TrustedNode && routing_grant.is_none())
             || routing_grant.is_some_and(|grant| {
                 !grant.allows_deployment(deployment_id, &build.profile)
                     && !named_target_is_explicitly_authorized
@@ -187,8 +188,8 @@ pub fn plan_candidates_with_queue(
         {
             reason_codes.push(CandidateReasonCode::ProviderCapabilityMissing);
         }
-        let responses_stream_compatibility = execution_requirements.execution_mode
-            == infer_core::ExecutionMode::ServerStream
+        let responses_stream_compatibility = !deployment.named_only
+            && execution_requirements.execution_mode == infer_core::ExecutionMode::ServerStream
             && matches!(
                 provider.capability_profile.protocol,
                 infer_core::ProviderProtocol::Responses
@@ -1276,17 +1277,15 @@ mod tests {
             language_deployments,
             BTreeSet::from([
                 "codex_gpt_5_6_luna",
-                "codex_gpt_5_6_sol",
-                "codex_gpt_5_6_terra",
+                "codex_gpt_6_1_terra",
                 "codex_gpt_6_luna",
-                "codex_gpt_6_sol",
-                "codex_gpt_6_1_sol",
+                "codex_gpt_6_2_sol",
             ])
         );
         for (deployment, model, ultra) in [
             ("codex_gpt_6_luna", "gpt-6-luna", false),
-            ("codex_gpt_6_sol", "gpt-6-sol", true),
-            ("codex_gpt_6_1_sol", "gpt-6.1-sol", true),
+            ("codex_gpt_6_2_sol", "gpt-6.2-sol", true),
+            ("codex_gpt_6_1_terra", "gpt-6.1-terra", true),
         ] {
             let configured = &config.deployments[deployment];
             assert_eq!(config.model_builds[&configured.build].model_id, model);
@@ -1333,7 +1332,7 @@ mod tests {
                 unavailable_deployments: &empty,
             },
         );
-        assert_eq!(strongest.candidates[0].deployment_id, "codex_gpt_5_6_sol");
+        assert_eq!(strongest.candidates[0].deployment_id, "codex_gpt_6_2_sol");
 
         let ultra = plan_candidates(
             &config,
@@ -1351,7 +1350,7 @@ mod tests {
                 unavailable_deployments: &empty,
             },
         );
-        assert_eq!(ultra.candidates[0].deployment_id, "codex_gpt_5_6_sol");
+        assert_eq!(ultra.candidates[0].deployment_id, "codex_gpt_6_2_sol");
         assert!(ultra.decision.candidates.iter().any(|candidate| {
             candidate.deployment == "codex_gpt_5_6_luna"
                 && candidate
@@ -1362,7 +1361,7 @@ mod tests {
             ultra
                 .candidates
                 .iter()
-                .any(|candidate| { candidate.deployment_id == "codex_gpt_6_sol" })
+                .any(|candidate| { candidate.deployment_id == "codex_gpt_6_1_terra" })
         );
         assert!(ultra.decision.candidates.iter().any(|candidate| {
             candidate.deployment == "codex_gpt_6_luna"
@@ -1434,7 +1433,7 @@ mod tests {
         let expert = plan(CapabilityLevel::Expert);
         assert_eq!(
             expert.candidates.first().unwrap().deployment_id,
-            "codex_gpt_5_6_terra"
+            "codex_gpt_6_1_terra"
         );
         let advanced_luna = expert
             .decision
@@ -1451,13 +1450,13 @@ mod tests {
         let exceptional = plan(CapabilityLevel::Exceptional);
         assert_eq!(
             exceptional.candidates.first().unwrap().deployment_id,
-            "codex_gpt_5_6_sol"
+            "codex_gpt_6_2_sol"
         );
         let expert_terra = exceptional
             .decision
             .candidates
             .iter()
-            .find(|candidate| candidate.deployment == "codex_gpt_5_6_terra")
+            .find(|candidate| candidate.deployment == "codex_gpt_6_1_terra")
             .unwrap();
         assert_eq!(expert_terra.status, CandidateDecisionStatus::Rejected);
         assert_eq!(
@@ -1502,13 +1501,13 @@ mod tests {
 
         assert_eq!(
             plan.candidates.first().unwrap().deployment_id,
-            "codex_gpt_5_6_sol"
+            "codex_gpt_6_2_sol"
         );
         let terra = plan
             .decision
             .candidates
             .iter()
-            .find(|candidate| candidate.deployment == "codex_gpt_5_6_terra")
+            .find(|candidate| candidate.deployment == "codex_gpt_6_1_terra")
             .unwrap();
         assert_eq!(terra.status, CandidateDecisionStatus::Rejected);
         assert_eq!(
@@ -1588,15 +1587,29 @@ mod tests {
                 .iter()
                 .map(|candidate| candidate.deployment_id.as_str())
                 .collect::<BTreeSet<_>>(),
-            BTreeSet::from(["codex_gpt_5_6_luna", "codex_gpt_6_luna", "codex_gpt_6_sol"])
+            BTreeSet::from([
+                "codex_gpt_5_6_luna",
+                "codex_gpt_6_luna",
+                "codex_gpt_6_2_sol"
+            ])
         );
+    }
+
+    fn config_with_test_summary_route() -> RuntimeConfig {
+        let mut config: RuntimeConfig =
+            toml::from_str(include_str!("../../../config/infer.example.toml")).unwrap();
+        let mut light = config.deployments["ollama_qwen3_5_4b"].clone();
+        light.resource_class = infer_core::ResourceClass::Light;
+        config
+            .deployments
+            .insert("test_summary_light".into(), light);
+        config.validate().unwrap();
+        config
     }
 
     #[test]
     fn resource_cost_prefers_the_light_model_after_capability_floor_is_met() {
-        let config: RuntimeConfig =
-            toml::from_str(include_str!("../../../config/infer.example.toml")).unwrap();
-        config.validate().unwrap();
+        let config = config_with_test_summary_route();
         let intent = config.intent("text.summarize").unwrap();
         let selected = select_candidate(
             &config,
@@ -1607,7 +1620,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(selected.deployment_id, "ollama_qwen3_5_2b");
+        assert_eq!(selected.deployment_id, "test_summary_light");
         assert_eq!(selected.resource_class, infer_core::ResourceClass::Light);
     }
 
@@ -1633,21 +1646,19 @@ mod tests {
 
     #[test]
     fn named_route_is_ordered_and_never_escapes_the_effective_intent_grant() {
-        let config: RuntimeConfig =
-            toml::from_str(include_str!("../../../config/infer.example.toml")).unwrap();
-        config.validate().unwrap();
+        let config = config_with_test_summary_route();
         let intent = config.intent("text.summarize").unwrap();
         let constraints = RequestConstraints {
             named_route: Some(NamedRouteRequest::Deployments(vec![
                 "ollama_qwen3_5_4b".into(),
-                "ollama_qwen3_5_2b".into(),
+                "test_summary_light".into(),
             ])),
             fallback: Some(Fallback::Equivalent),
             ..Default::default()
         };
         let grant = RoutingGrantConfig {
             deployment_ids: BTreeSet::from([
-                "ollama_qwen3_5_2b".into(),
+                "test_summary_light".into(),
                 "ollama_qwen3_5_4b".into(),
             ]),
             model_profile_ids: BTreeSet::new(),
@@ -1671,26 +1682,24 @@ mod tests {
             },
         );
         assert_eq!(plan.candidates[0].deployment_id, "ollama_qwen3_5_4b");
-        assert_eq!(plan.candidates[1].deployment_id, "ollama_qwen3_5_2b");
+        assert_eq!(plan.candidates[1].deployment_id, "test_summary_light");
         assert!(plan.decision.candidates.iter().all(|candidate| {
             candidate.status == CandidateDecisionStatus::Rejected
                 || matches!(
                     candidate.deployment.as_str(),
-                    "ollama_qwen3_5_4b" | "ollama_qwen3_5_2b"
+                    "ollama_qwen3_5_4b" | "test_summary_light"
                 )
         }));
     }
 
     #[test]
     fn named_only_grant_is_excluded_by_default_but_admitted_when_explicitly_requested() {
-        let config: RuntimeConfig =
-            toml::from_str(include_str!("../../../config/infer.example.toml")).unwrap();
-        config.validate().unwrap();
+        let config = config_with_test_summary_route();
         let intent = config.intent("text.summarize").unwrap();
         let empty = BTreeSet::new();
         let grant = RoutingGrantConfig {
             deployment_ids: BTreeSet::from(["ollama_qwen3_5_4b".into()]),
-            named_deployment_ids: BTreeSet::from(["ollama_qwen3_5_2b".into()]),
+            named_deployment_ids: BTreeSet::from(["test_summary_light".into()]),
             ..Default::default()
         };
 
@@ -1715,7 +1724,7 @@ mod tests {
 
         let requested = RequestConstraints {
             named_route: Some(NamedRouteRequest::Deployments(vec![
-                "ollama_qwen3_5_2b".into(),
+                "test_summary_light".into(),
             ])),
             fallback: Some(Fallback::None),
             ..Default::default()
@@ -1738,7 +1747,70 @@ mod tests {
             },
         );
         assert_eq!(named.candidates.len(), 1);
-        assert_eq!(named.candidates[0].deployment_id, "ollama_qwen3_5_2b");
+        assert_eq!(named.candidates[0].deployment_id, "test_summary_light");
+    }
+
+    #[test]
+    fn shape_named_sol_route_executes_the_current_model_and_stays_scoped() {
+        const COMPATIBILITY_ID: &str = "codex_gpt_6_sol";
+        const CANONICAL_ID: &str = "codex_gpt_6_2_sol";
+        let config: RuntimeConfig =
+            toml::from_str(include_str!("../../../config/infer.example.toml")).unwrap();
+        config.validate().unwrap();
+        let compatibility = &config.deployments[COMPATIBILITY_ID];
+        assert!(compatibility.named_only);
+        assert_eq!(compatibility.build, config.deployments[CANONICAL_ID].build);
+        assert_eq!(
+            config.model_builds[&compatibility.build].model_id,
+            "gpt-6.2-sol"
+        );
+
+        let app = &config.apps["example-shape-consumer"];
+        let grants = app.routing.as_ref().unwrap();
+        let empty = BTreeSet::new();
+        for (intent, requirements) in [
+            ("text.edit", ExecutionRequirements::responses()),
+            (
+                "image.generate",
+                ExecutionRequirements {
+                    model_features: BTreeSet::from(["image_generation".into()]),
+                    ..ExecutionRequirements::responses()
+                },
+            ),
+        ] {
+            let constraints = RequestConstraints {
+                placement: Some(infer_core::PlacementScope::CloudOnly),
+                named_route: Some(NamedRouteRequest::Deployments(vec![
+                    COMPATIBILITY_ID.into(),
+                ])),
+                fallback: Some(Fallback::None),
+                ..Default::default()
+            };
+            let grant = grants.grant_for(intent);
+            let plan = |grant| {
+                plan_candidates(
+                    &config,
+                    intent,
+                    &config.intents[intent],
+                    &config.profiles["balanced"],
+                    CandidatePlanningContext {
+                        constraints: &constraints,
+                        execution_requirements: &requirements,
+                        reasoning_effort: Some(ReasoningEffort::Low),
+                        allowed_provider_access_classes: &app.allowed_provider_access_classes,
+                        allowed_cloud_input_modalities: &app.allowed_cloud_input_modalities,
+                        routing_grant: grant,
+                        unavailable_providers: &empty,
+                        unavailable_deployments: &empty,
+                    },
+                )
+            };
+            assert!(plan(None).candidates.is_empty());
+            let selected = plan(Some(&grant));
+            assert_eq!(selected.candidates.len(), 1);
+            assert_eq!(selected.candidates[0].deployment_id, COMPATIBILITY_ID);
+            assert_eq!(selected.candidates[0].physical_model, "gpt-6.2-sol");
+        }
     }
 
     #[test]
@@ -1783,13 +1855,12 @@ mod tests {
 
     #[test]
     fn unavailable_primary_does_not_enable_an_authorized_backup_when_fallback_is_none() {
-        let config: RuntimeConfig =
-            toml::from_str(include_str!("../../../config/infer.example.toml")).unwrap();
+        let config = config_with_test_summary_route();
         let intent = config.intent("text.summarize").unwrap();
         let constraints = RequestConstraints {
             named_route: Some(NamedRouteRequest::Deployments(vec![
                 "ollama_qwen3_5_4b".into(),
-                "ollama_qwen3_5_2b".into(),
+                "test_summary_light".into(),
             ])),
             fallback: Some(Fallback::None),
             ..Default::default()
@@ -1797,7 +1868,7 @@ mod tests {
         let grant = RoutingGrantConfig {
             deployment_ids: BTreeSet::from([
                 "ollama_qwen3_5_4b".into(),
-                "ollama_qwen3_5_2b".into(),
+                "test_summary_light".into(),
             ]),
             model_profile_ids: BTreeSet::new(),
             ..Default::default()
@@ -1837,7 +1908,7 @@ mod tests {
             .decision
             .candidates
             .iter()
-            .find(|candidate| candidate.deployment == "ollama_qwen3_5_2b")
+            .find(|candidate| candidate.deployment == "test_summary_light")
             .unwrap();
         assert!(
             backup

@@ -67,7 +67,7 @@ impl Store {
     /// calendar day. A row without a settled, Runtime-derived execution origin
     /// is omitted so a downstream observer cannot double-count Codex usage.
     pub fn current_local_day_model_usage(&self) -> Result<Option<DailyModelUsage>, StoreError> {
-        let connection = self.connection()?;
+        let connection = self.observation_connection()?;
         let date: String =
             connection.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?;
         let mut statement = connection.prepare(

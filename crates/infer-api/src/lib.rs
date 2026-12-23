@@ -210,6 +210,7 @@ fn base_router(runtime: Arc<Runtime>) -> Router {
         .route("/infer/v1/metrics", get(get_metrics))
         .route("/infer/v1/telemetry", get(get_telemetry))
         .route("/infer/v1/budget", get(get_budget))
+        .route("/infer/v1/budget/summary", get(get_budget_summary))
         .route("/infer/v1/providers", get(get_providers))
         .route(
             "/infer/v1/providers/{provider_id}/models",
@@ -390,6 +391,7 @@ fn is_polling_endpoint(path: &str) -> bool {
             | "/infer/v1/providers"
             | "/infer/v1/resources"
             | "/infer/v1/budget"
+            | "/infer/v1/budget/summary"
     )
 }
 
@@ -1221,6 +1223,18 @@ async fn get_budget(
     ))
 }
 
+async fn get_budget_summary(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authenticate(&state, &headers)?;
+    state.runtime.authorize_resource_admin(&actor)?;
+    let budget = state.runtime.operator_budget_summary().await?;
+    Ok(Json(
+        serde_json::to_value(budget).expect("budget summary is serializable"),
+    ))
+}
+
 async fn get_providers(
     State(state): State<ApiState>,
     headers: HeaderMap,
@@ -1443,7 +1457,7 @@ async fn get_telemetry(
         .unwrap_or(Some(TelemetryRange::LastDay))
         .ok_or_else(|| ApiError::bad_request("window must be one of 1h, 24h, or 7d"))?;
     Ok(Json(
-        serde_json::to_value(state.runtime.telemetry(range)?)
+        serde_json::to_value(state.runtime.telemetry(range).await?)
             .expect("telemetry snapshot is serializable"),
     ))
 }
@@ -1690,7 +1704,7 @@ impl From<RuntimeError> for ApiError {
                 StatusCode::CONFLICT,
                 contract::error_code::MAINTENANCE_LEASE_CONFLICT,
             ),
-            RuntimeError::Store(_) => (
+            RuntimeError::Store(_) | RuntimeError::ObservationTaskFailed => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 contract::error_code::PERSISTENCE_ERROR,
             ),

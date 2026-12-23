@@ -2,12 +2,37 @@
 
 [中文](README.md) · [English](README.en.md)
 
-![infer-runtime inference runtime](docs/images/infer-runtime-banner.png)
-
 `infer-runtime` is an AI inference runtime for local applications. A Consumer
 submits an Intent together with capability, latency, placement, privacy, and
 fallback constraints. Runtime selects a Provider and Deployment, then handles
 queueing, quotas, model residency, cancellation, failover, and execution records.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: bumpY
+    nodeSpacing: 26
+    rankSpacing: 11
+    padding: 5
+---
+flowchart TB
+    accTitle: Inference request flow
+    accDescr: A local app submits an Intent and constraints. The local inferd authorizes and schedules the request, choosing one eligible Deployment on the local host, a paired node, or in the cloud.
+    app["<b>Local app</b><br/><small>Intent + constraints</small>"]:::plain --> runtime("<b>Local inferd</b><br/><small>Authorize · Route · Schedule</small>"):::control
+    runtime --- choice["<small>Choose one eligible destination</small>"]:::plain --- junction((·)):::junction
+    junction --- local(["Local host"]):::target
+    junction --- paired(["Paired node"]):::target
+    junction --- cloud(["Cloud"]):::target
+
+    classDef plain fill:transparent,stroke:none;
+    classDef control fill:#fbede6,stroke:#b8674a,color:#48291f,stroke-width:1.25px;
+    classDef junction fill:#a35238,stroke:#a35238,color:#a35238,font-size:2px;
+    classDef target fill:transparent,stroke:#8c8d93,font-size:14px;
+    linkStyle default stroke:#787983,stroke-width:1.2px;
+```
+
+For example, `local_only` restricts routing to Deployments on the local host.
 
 The project unifies the control plane only. Text, audio, and vision retain their
 own typed protocols instead of being wrapped in a universal JSON or tensor API.
@@ -20,10 +45,10 @@ application.
 | --- | --- | --- |
 | Text | Responses-style unary requests and SSE, encrypted local background work, and local, cloud, and subscription Providers | `infer.responses@20260812.1` is frozen; the subscription bridge remains experimental |
 | Audio | Transcription, forced alignment, speech synthesis, sound generation, voice cloning, AudioSet event detection, and audio-text retrieval | Basic audio and event-detection contracts are stable; streaming and some generation and retrieval capabilities remain experimental |
-| Vision | ONNX/Core ML Providers, face detection and embeddings, image-text embeddings, click-guided subject segmentation, and face parsing | All are currently narrow experimental capabilities; some weights are restricted to research use |
+| Vision | Ollama image description and closed-set classification review, plus ONNX/Core ML face detection and embeddings, image-text embeddings, click-guided subject segmentation, and face parsing | These capabilities are experimental and limited in scope. Some weights are restricted to research use |
 | Scheduling | Intent routing, priority queues, deadlines, cancellation, retry/fallback, circuit breaking, and quotas | Available as an end-to-end runtime path |
 | Local resources | Ollama/ONNX lifecycle, pressure sampling, load benchmarks, eviction recommendations, and maintenance leases | Automatic eviction is off by default |
-| Trusted nodes | Explicitly paired remote text Deployments, mutual TLS, live candidate filtering, leases, and cancellation | Unary text on Unix only; experimental, with same-host A/B/C acceptance passing |
+| Trusted nodes | Explicitly paired remote text and Apple native image Deployments, mutual TLS, live candidate filtering, leases, and cancellation | Unary text on Unix and size-limited Apple native image requests are experimental. Text passed same-host A/B/C acceptance |
 | Integration and operations | Per-App ACLs, managed credentials, Infra Discovery, status interfaces, and Web Console | Used by local Consumers and Operators |
 
 Local configuration determines which models and Providers are available. The
@@ -33,8 +58,7 @@ development machine. This is still a development preview; see
 
 ![Infer Console overview (synthetic demo data)](docs/images/console-overview-demo.png)
 
-*All Providers, Deployments, metrics, and instance identities in the screenshot
-are synthetic demonstration data.*
+*Both Console screenshots in this README use synthetic demo data.*
 
 ## Quick start
 
@@ -75,6 +99,10 @@ Build/Deployment, runtime, model files, and App ACL. Runtime does not download
 models or relax placement automatically. See [Operations](docs/OPERATIONS.md)
 for setup procedures.
 
+See [Windows Shadow / WSL2 CUDA](docs/WINDOWS_SHADOW_WSL.md) for the native SDK,
+CUDA environment, and model preparation. [Persistent Windows / WSL setup](docs/WINDOWS_INSTALL.md)
+covers startup after login, background recovery, and Infra Sentinel discovery.
+
 ## Trusted nodes (experimental)
 
 Each machine runs its own `inferd`. A can include local text Deployments exported
@@ -91,9 +119,9 @@ authorized fallback; an unknown outcome after dispatch prohibits automatic repla
 
 The current scope is unary text on Unix (macOS/Linux) and bounded Apple native
 image requests. See [Apple native images](docs/APPLE_NATIVE_IMAGES.md) for macOS 27
-OCR, aesthetics, segmentation, local RAW 9 rendering and system-dependent image
-understanding. Remote streaming, background work, audio, large image transfer
-and automatic LAN discovery are not supported.
+OCR, aesthetics, segmentation, and local RAW 9 rendering. Remote streaming,
+background work, audio, large image transfer, and automatic LAN discovery are
+not supported.
 See [Trusted node configuration](docs/TRUSTED_NODES.md) for pairing and request
 examples.
 
@@ -113,11 +141,19 @@ remain outstanding.
 
 ## Web Console
 
-Console provides Overview, Statistics, Jobs, Models & Resources, Apps & Access,
-Logs, and Configuration pages. It is used to inspect runtime state, manage model
-lifecycle, create Consumer credentials, and apply configuration. Resource
-control and credential management are Operator-only; normal Consumers can
-access only their own jobs.
+The top navigation links to Overview, Statistics, Jobs, Models & Resources,
+Apps & Access, Logs, and Configuration. The light and dark themes follow the
+system setting.
+
+Overview shows inferd status, current process counters, and host resources.
+Overview and Statistics show the rolling 24-hour job chart, p95 duration for
+successful jobs, and current outstanding quota reservations. Job history
+survives daemon restarts. Statistics also shows current concurrency and queues,
+plus settled usage grouped by App and Provider.
+
+Models & Resources filters Deployments by Intent, capability tier, and
+execution placement. Operators can manage the model lifecycle, create Consumer
+credentials, and apply configuration. Consumers can access only their own jobs.
 
 The browser receives a random Console session proof, not the `local-operator`
 bearer credential.

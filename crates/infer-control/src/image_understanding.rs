@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn capability_floor_selects_4b_for_bulk_and_8b_for_explicit_capability() {
+    async fn retained_8b_supports_description_at_both_granted_capability_floors() {
         let (runtime, executor) = runtime(&["vision.describe_image"]);
         let foundational = runtime
             .execute_image_description(
@@ -369,7 +369,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(foundational.provenance.model_build, "qwen3_vl_4b");
+        assert_eq!(foundational.provenance.model_build, "qwen3_vl_8b");
         let capable = runtime
             .execute_image_description(
                 "example-local-consumer",
@@ -380,7 +380,7 @@ mod tests {
         assert_eq!(capable.provenance.model_build, "qwen3_vl_8b");
         assert_eq!(
             *executor.models.lock().unwrap(),
-            ["qwen3-vl:4b", "qwen3-vl:8b"]
+            ["qwen3-vl:8b", "qwen3-vl:8b"]
         );
 
         let snapshot = runtime.snapshot(&foundational.id).await.unwrap().unwrap();

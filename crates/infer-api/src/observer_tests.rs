@@ -41,6 +41,7 @@ async fn ordinary_consumer_cannot_read_or_mutate_operator_resources() {
         ("GET", "/infer/v1/providers"),
         ("GET", "/infer/v1/resources"),
         ("GET", "/infer/v1/budget"),
+        ("GET", "/infer/v1/budget/summary"),
         ("GET", "/infer/v1/operator/jobs"),
         ("GET", "/infer/v1/operator/jobs/resp_any/explain"),
         ("POST", "/infer/v1/operator/jobs/resp_any/cancel"),
@@ -80,6 +81,27 @@ async fn resource_admin_can_read_operator_job_metadata_without_a_consumer_contra
     let page = body_json(response).await;
     assert!(page["jobs"].is_array());
     assert!(page.get("next_cursor").is_none());
+}
+
+#[tokio::test]
+async fn resource_admin_budget_summary_returns_aggregates_separate_from_ledger_detail() {
+    let response = observer_router()
+        .oneshot(
+            authenticated(
+                Request::builder().uri("/infer/v1/budget/summary"),
+                OPERATOR_TOKEN,
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let budget = body_json(response).await;
+    assert_eq!(budget["active_reservations"], 0);
+    assert_eq!(budget["totals"]["entries"], 0);
+    assert_eq!(budget["usage_by_app_provider"], serde_json::json!([]));
+    assert!(budget.get("usage_ledger").is_none());
 }
 
 #[tokio::test]
@@ -169,6 +191,7 @@ async fn observer_snapshot_is_versioned_bounded_and_redacted() {
     assert_eq!(daily_usage["schema_version"], "20260813.3");
     assert_eq!(daily_usage["calendar"], "host_local");
     assert_eq!(daily_usage["days"], serde_json::json!([]));
+    assert!(snapshot["extensions"]["infer-runtime"]["reliability_24h"].is_null());
 
     let serialized = serde_json::to_string(&snapshot).unwrap();
     for forbidden_key in [
@@ -205,6 +228,7 @@ async fn observer_credential_is_rejected_from_every_existing_surface_class() {
         ("GET", "/infer/v1/providers", ""),
         ("GET", "/infer/v1/resources", ""),
         ("GET", "/infer/v1/budget", ""),
+        ("GET", "/infer/v1/budget/summary", ""),
         ("GET", "/infer/v1/jobs", ""),
         ("GET", "/infer/v1/operator/jobs", ""),
         ("GET", "/infer/v1/operator/jobs/resp_any/explain", ""),

@@ -314,12 +314,12 @@ mod tests {
                 "reasoning.solve".into(),
                 RoutingGrantConfig {
                     named_deployment_ids: BTreeSet::from([
-                        "codex_gpt_5_6_sol".into(),
-                        "codex_gpt_6_sol".into(),
+                        "codex_gpt_6_1_terra".into(),
+                        "codex_gpt_6_2_sol".into(),
                     ]),
                     successor_deployments: BTreeMap::from([(
-                        "codex_gpt_5_6_sol".into(),
-                        "codex_gpt_6_sol".into(),
+                        "codex_gpt_6_1_terra".into(),
+                        "codex_gpt_6_2_sol".into(),
                     )]),
                     ..Default::default()
                 },
@@ -338,7 +338,7 @@ mod tests {
             .get_mut("reasoning.solve")
             .unwrap()
             .named_deployment_ids
-            .remove("codex_gpt_6_sol");
+            .remove("codex_gpt_6_2_sol");
         assert!(config.validate().is_err());
     }
 }

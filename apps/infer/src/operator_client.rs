@@ -95,7 +95,7 @@ impl OperatorClient {
             self.get_json("/infer/v1/operator/jobs?limit=50", true),
             self.get_json("/infer/v1/providers", true),
             self.get_json("/infer/v1/resources", true),
-            self.get_json("/infer/v1/budget", true),
+            self.get_json("/infer/v1/budget/summary", true),
         );
         ConsoleSnapshot {
             generation,

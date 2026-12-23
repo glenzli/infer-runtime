@@ -14,9 +14,9 @@ const state = {
 };
 
 const viewCopy = {
-  overview: ["运行总览", "inferd、资源与近期任务。"],
+  overview: ["运行总览", "本机 inferd 的执行与资源状态。"],
   statistics: ["运行统计", "吞吐、并发与已结算用量。"],
-  jobs: ["任务记录", "路由、状态与耗时。"],
+  jobs: ["任务记录", "查看任务的路由选择、状态和耗时。"],
   models: ["能力与资源", "按 Intent 查看模型与资源。"],
   access: ["Apps 与访问", "管理接入应用与权限。"],
   logs: ["进程日志", "当前 Console 管理的 inferd 输出。"],
@@ -51,8 +51,10 @@ async function refreshAll({ quiet = false } = {}) {
   if (state.refreshing) return;
   state.refreshing = true;
   const button = document.getElementById("refresh-button");
-  button.disabled = true;
-  button.textContent = "刷新中…";
+  if (!quiet) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  }
   try {
     const [snapshotPayload, logPayload] = await Promise.all([
       api("/api/snapshot"),
@@ -74,8 +76,10 @@ async function refreshAll({ quiet = false } = {}) {
     if (!quiet) toast(error.message, true);
   } finally {
     state.refreshing = false;
-    button.disabled = false;
-    button.textContent = "立即刷新";
+    if (!quiet) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -100,6 +104,7 @@ async function refreshSubscriptionCatalogs() {
 function renderAll() {
   renderDaemon();
   renderMetrics();
+  renderReliability();
   renderCharts();
   renderOverviewJobs();
   renderProviders();
@@ -116,29 +121,30 @@ function renderDaemon() {
   const daemon = state.snapshot?.daemon || {};
   const online = Boolean(daemon.reachable);
   const ownership = daemon.ownership || "none";
-  const unavailableDependencies = (daemon.provider_readiness || []).filter(readiness => readiness.status === "unavailable");
-  setStatusDot("pulse-core", online ? "online" : "offline");
-  const chip = document.getElementById("header-status");
-  chip.textContent = online ? "inferd 可用" : "inferd 离线";
-  chip.className = `status-chip ${online ? "online" : "offline"}`;
+  setDaemonStatus(online ? "inferd 在线" : "inferd 离线", online ? "online" : "offline");
   document.getElementById("offline-banner").classList.toggle("hidden", online);
-  document.getElementById("hero-state").textContent = online ? "推理服务运行正常" : "inferd 尚未启动";
-  document.getElementById("hero-summary").textContent = online
-    ? ownership === "console"
-      ? `inferd 由此 Console 管理 · PID ${daemon.pid || "—"} · 已运行 ${formatDuration(daemon.uptime_seconds)}。状态每 2 秒刷新。`
-      : "已连接到外部 inferd。此 Console 只读取状态，不会停止或重启该进程。"
-    : daemon.config_valid
-      ? unavailableDependencies.length
-        ? `配置有效，但 ${unavailableDependencies.length} 个 Provider 缺少本机运行依赖；inferd 仍可启动，相关路由会保持不可用。`
-        : "配置已通过校验，可以从这里启动一个由控制台管理的 inferd。"
-      : "当前配置未通过校验，请先在配置页修正后再启动。";
-
-  document.querySelectorAll('[data-action="daemon-start"]').forEach(button => {
-    button.disabled = online || !daemon.config_valid;
-    button.classList.toggle("hidden", online);
-  });
+  document.getElementById("daemon-strip").classList.toggle("hidden", !online);
+  if (online) {
+    const process = ownership === "console" ? "由此控制台管理" : "外部进程 · 只读连接";
+    const pid = daemon.pid ? ` · PID ${daemon.pid}` : "";
+    const uptime = daemon.uptime_seconds == null ? "" : ` · 已运行 ${formatDuration(daemon.uptime_seconds)}`;
+    setText("daemon-summary", `${process}${pid}${uptime}`);
+  } else {
+    const unavailable = (daemon.provider_readiness || []).filter(readiness => readiness.status === "unavailable").length;
+    setText("offline-detail", daemon.config_valid
+      ? unavailable
+        ? `配置有效，inferd 可以启动。缺少运行依赖的 ${unavailable} 个 Provider 将保持离线。`
+        : "配置已通过校验，可以启动 inferd。"
+      : "请先在配置页修正校验错误。");
+  }
+  document.querySelector('[data-action="daemon-start"]').disabled = online || !daemon.config_valid;
   document.querySelectorAll('[data-action="daemon-stop"], [data-action="daemon-restart"]').forEach(button => { button.disabled = ownership !== "console"; });
-  document.querySelectorAll(".daemon-online-action").forEach(button => button.classList.toggle("hidden", !online));
+}
+
+function setDaemonStatus(label, status) {
+  const chip = document.getElementById("header-status");
+  if (chip.textContent !== label) chip.textContent = label;
+  chip.className = `status-chip daemon-status ${status}`;
 }
 
 function renderMetrics() {
@@ -156,7 +162,7 @@ function renderMetrics() {
   setText("metric-active", formatNumber(active));
   setText("metric-queued", `队列中 ${formatNumber(pending)}`);
   setText("metric-failed", formatNumber(failed));
-  setText("metric-expired", `超时 ${formatNumber(metrics.expired)}`);
+  setText("metric-expired", `另有超时 ${formatNumber(metrics.expired)}`);
   setText("stat-dispatched", formatNumber(metrics.dispatched));
   setText("stat-cancelled", formatNumber(metrics.cancelled));
   setText("stat-rejected", formatNumber(metrics.queue_rejected));
@@ -205,6 +211,32 @@ function renderCharts() {
   }).join("");
 }
 
+function renderReliability() {
+  const reliability = endpoint("telemetry")?.reliability;
+  const targets = document.querySelectorAll("[data-reliability-summary]");
+  if (!reliability) {
+    targets.forEach(target => { target.textContent = "近 24 小时可靠性汇总不可用"; });
+    return;
+  }
+  const { terminal, success_latency, reservations, window_ends_at_ms } = reliability;
+  const p95 = success_latency.p95_ms == null ? "—" : formatMilliseconds(success_latency.p95_ms);
+  const age = reservations.oldest_age_ms;
+  const oldest = age == null ? "—" : age < 60_000 ? formatMilliseconds(age) : formatDuration(age / 1000);
+  const summary = `
+    <dl class="reliability-counts">
+      <div><dt>成功</dt><dd>${formatNumber(terminal.succeeded)}</dd></div>
+      <div><dt>失败</dt><dd>${formatNumber(terminal.failed)}</dd></div>
+      <div><dt>取消</dt><dd>${formatNumber(terminal.cancelled)}</dd></div>
+      <div><dt>截止超时</dt><dd class="${terminal.expired > 0 ? "reliability-expired" : ""}">${formatNumber(terminal.expired)}</dd></div>
+    </dl>
+    <div class="reliability-notes">
+      <span>成功耗时 p95 <strong>${p95}</strong> · ${formatNumber(success_latency.samples)} 个样本</span>
+      <span>未结预留 <strong>${formatNumber(reservations.outstanding)}</strong> · 最老 ${oldest}</span>
+      <span>截至 ${formatChartRange(window_ends_at_ms)}</span>
+    </div>`;
+  targets.forEach(target => { target.innerHTML = summary; });
+}
+
 function renderHistoryChart(id, limit, axisId) {
   const target = document.getElementById(id);
   const telemetry = endpoint("telemetry");
@@ -212,29 +244,41 @@ function renderHistoryChart(id, limit, axisId) {
     startedAt: number(bucket.started_at_ms),
     width: number(telemetry?.bucket_width_ms),
     succeeded: number(bucket.succeeded),
-    failed: number(bucket.failed) + number(bucket.cancelled) + number(bucket.expired),
+    failed: number(bucket.failed),
+    cancelled: number(bucket.cancelled),
+    expired: number(bucket.expired),
   }));
   const axis = document.getElementById(axisId);
   const first = history[0];
   const last = history.at(-1);
-  if (axis) axis.textContent = first && last
-    ? `${formatChartRange(first.startedAt)} — ${formatChartRange(last.startedAt + last.width)}`
+  axis.innerHTML = first && last
+    ? `<span>${formatChartRange(first.startedAt)}</span><span>${formatChartRange(last.startedAt + last.width)}</span>`
     : "";
-  const max = Math.max(0, ...history.map(item => item.succeeded + item.failed));
+  const max = Math.max(0, ...history.map(item => item.succeeded + item.failed + item.cancelled + item.expired));
   if (!history.length || max === 0) {
-    target.className = target.className.replace(/\s*empty-chart/g, "") + " empty-chart";
+    target.classList.add("empty-chart");
     target.innerHTML = `<span>${escapeHtml(endpointError("telemetry") || "过去 24 小时没有完成、失败、取消或超时的任务")}</span>`;
     return;
   }
   target.classList.remove("empty-chart");
-  target.innerHTML = history.map(item => {
-    const successHeight = item.succeeded ? Math.max(2, (item.succeeded / max) * 100) : 0;
-    const failureHeight = item.failed ? Math.max(2, (item.failed / max) * 100) : 0;
-    const label = `${formatDateTime(item.startedAt)} — ${formatDateTime(item.startedAt + item.width)}：成功 ${item.succeeded}，失败 ${item.failed}`;
-    const failureStyle = failureHeight ? `height:${failureHeight}%` : "display:none";
-    const successStyle = successHeight ? `height:${successHeight}%` : "display:none";
-    return `<span class="chart-column" title="${escapeAttribute(label)}" aria-label="${escapeAttribute(label)}"><i class="chart-bar failure" style="${failureStyle}"></i><i class="chart-bar success" style="${successStyle}"></i></span>`;
-  }).join("");
+  const columns = history.map(item => {
+    const unsuccessful = item.failed + item.cancelled + item.expired;
+    const label = `${formatDateTime(item.startedAt)} — ${formatDateTime(item.startedAt + item.width)}：成功 ${item.succeeded}，失败 ${item.failed}，取消 ${item.cancelled}，截止超时 ${item.expired}`;
+    const column = document.createElement("span");
+    column.className = "chart-column";
+    column.setAttribute("role", "img");
+    column.setAttribute("aria-label", label);
+    column.title = label;
+    for (const [outcome, count] of [["failure", unsuccessful], ["success", item.succeeded]]) {
+      if (!count) continue;
+      const bar = document.createElement("i");
+      bar.className = `chart-bar ${outcome}`;
+      bar.style.height = `${(count / max) * 100}%`;
+      column.append(bar);
+    }
+    return column;
+  });
+  target.replaceChildren(...columns);
 }
 
 function renderProviders() {
@@ -523,25 +567,18 @@ function compactModelIdentity(value) {
 }
 
 function renderBudget() {
-  const budget = endpoint("budget") || {};
-  const ledger = budget.usage_ledger || [];
-  const reservations = budget.active_reservations || [];
-  const totals = ledger.reduce((result, entry) => {
-    result.cost += number(entry.amount_usd);
-    result.input += number(entry.input_tokens);
-    result.output += number(entry.output_tokens);
-    return result;
-  }, { cost: 0, input: 0, output: 0 });
-  document.getElementById("budget-summary").innerHTML = `<span>结算记录 <strong>${formatNumber(ledger.length)}</strong></span><span>活跃预约 <strong>${formatNumber(reservations.length)}</strong></span><span>总费用 <strong>${formatUsd(totals.cost)}</strong></span><span>Tokens <strong>${formatNumber(totals.input + totals.output)}</strong></span>`;
-  const groups = new Map();
-  for (const entry of ledger) {
-    const key = `${entry.app_id || "unknown"} / ${entry.provider || "unknown"}`;
-    const group = groups.get(key) || { requests: 0, input: 0, output: 0, cost: 0 };
-    group.requests += 1; group.input += number(entry.input_tokens); group.output += number(entry.output_tokens); group.cost += number(entry.amount_usd);
-    groups.set(key, group);
-  }
+  const budget = endpoint("budget");
+  const summary = document.getElementById("budget-summary");
   const target = document.getElementById("usage-table");
-  target.innerHTML = groups.size ? [...groups.entries()].map(([name, group]) => `<tr><td>${escapeHtml(name)}</td><td>${formatNumber(group.requests)}</td><td>${formatNumber(group.input)}</td><td>${formatNumber(group.output)}</td><td>${formatUsd(group.cost)}</td></tr>`).join("") : `<tr class="empty-row"><td colspan="5">暂无已结算使用记录</td></tr>`;
+  const totals = budget?.totals;
+  if (!totals) {
+    summary.textContent = "用量汇总不可用";
+    target.replaceChildren();
+    return;
+  }
+  summary.innerHTML = `<span>结算记录 <strong>${formatNumber(totals.entries)}</strong></span><span>未结预留 <strong>${formatNumber(budget.active_reservations)}</strong></span><span>总费用 <strong>${formatUsd(totals.amount_usd)}</strong></span><span>Tokens <strong>${formatNumber(number(totals.input_tokens) + number(totals.output_tokens))}</strong></span>`;
+  const groups = budget.usage_by_app_provider || [];
+  target.innerHTML = groups.length ? groups.map(group => `<tr><td>${escapeHtml(group.app_id)} / ${escapeHtml(group.provider)}</td><td>${formatNumber(group.entries)}</td><td>${formatNumber(group.input_tokens)}</td><td>${formatNumber(group.output_tokens)}</td><td>${formatUsd(group.amount_usd)}</td></tr>`).join("") : `<tr class="empty-row"><td colspan="5">暂无已结算使用记录</td></tr>`;
 }
 
 function renderLogs() {
@@ -588,10 +625,8 @@ function renderConfigValidation() {
 }
 
 function renderConsoleDisconnected(message) {
-  const chip = document.getElementById("header-status");
-  chip.textContent = "Console Error";
-  chip.className = "status-chip error";
-  document.getElementById("last-updated").textContent = message;
+  setDaemonStatus("连接异常", "error");
+  setText("last-updated", message);
 }
 
 async function performAction(button, path, message, confirmMessage) {
@@ -668,8 +703,11 @@ async function showProviderModels(provider) {
 }
 
 function switchView(view) {
-  if (!viewCopy[view]) view = "overview";
-  document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item.dataset.view === view));
+  if (!Object.hasOwn(viewCopy, view)) view = "overview";
+  document.querySelectorAll(".nav-item").forEach(item => {
+    if (item.dataset.view === view) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  });
   document.querySelectorAll(".view").forEach(panel => panel.classList.toggle("active", panel.dataset.viewPanel === view));
   document.getElementById("view-title").textContent = viewCopy[view][0];
   document.getElementById("view-description").textContent = viewCopy[view][1];
@@ -678,10 +716,6 @@ function switchView(view) {
 }
 
 document.addEventListener("click", event => {
-  const nav = event.target.closest("[data-view]");
-  if (nav) return switchView(nav.dataset.view);
-  const link = event.target.closest("[data-view-link]");
-  if (link) return switchView(link.dataset.viewLink);
   const actionButton = event.target.closest("[data-action]");
   if (actionButton) {
     const actions = {
@@ -732,7 +766,10 @@ document.getElementById("config-editor").addEventListener("input", () => { state
 document.getElementById("config-save").addEventListener("click", saveConfig);
 document.getElementById("config-reload").addEventListener("click", () => loadConfig(true));
 document.getElementById("dialog-close").addEventListener("click", () => document.getElementById("detail-dialog").close());
-window.addEventListener("hashchange", () => switchView(location.hash.slice(1)));
+window.addEventListener("hashchange", () => {
+  switchView(location.hash.slice(1));
+  window.scrollTo(0, 0);
+});
 
 function toast(message, error = false) {
   const item = document.createElement("div");
@@ -744,7 +781,7 @@ function toast(message, error = false) {
 
 function setText(id, value) { document.getElementById(id).textContent = value; }
 function setClass(id, value) { document.getElementById(id).className = value; }
-function setStatusDot(id, status) { document.getElementById(id).className = `${id === "pulse-core" ? "pulse-core" : "status-dot"} ${status}`; }
+function setStatusDot(id, status) { document.getElementById(id).className = `status-dot ${status}`; }
 function number(value) { return Number.isFinite(Number(value)) ? Number(value) : 0; }
 function formatNumber(value) { return new Intl.NumberFormat("zh-CN", { notation: number(value) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(number(value)); }
 function formatUsd(value) { return `$${number(value).toFixed(number(value) < .01 ? 4 : 2)}`; }

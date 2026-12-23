@@ -27,7 +27,7 @@ mod tests {
     fn service(subscription: bool, grant: bool) -> axum::Router {
         let mut config: RuntimeConfig =
             toml::from_str(include_str!("../../../config/infer.example.toml")).unwrap();
-        let future = config.deployments["codex_gpt_6_sol"].clone();
+        let future = config.deployments["codex_gpt_6_2_sol"].clone();
         config
             .deployments
             .insert("future_dynamic_model".into(), future);
@@ -37,11 +37,11 @@ mod tests {
         app.allow_all_intents = false;
         app.allowed_intents = Some(vec!["language.respond".into(), "reasoning.solve".into()]);
         app.routing = Some(infer_core::AppRoutingConfig {
-            named_deployment_ids: ["codex_gpt_6_sol".into()].into(),
+            named_deployment_ids: ["codex_gpt_6_2_sol".into()].into(),
             intents: BTreeMap::from([(
                 "reasoning.solve".into(),
                 infer_core::RoutingGrantConfig {
-                    named_deployment_ids: ["codex_gpt_6_sol".into()].into(),
+                    named_deployment_ids: ["codex_gpt_6_2_sol".into()].into(),
                     ..Default::default()
                 },
             )]),

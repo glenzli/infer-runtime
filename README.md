@@ -2,11 +2,36 @@
 
 [中文](README.md) · [English](README.en.md)
 
-![infer-runtime 推理运行时](docs/images/infer-runtime-banner.png)
-
 `infer-runtime` 是一个面向本机应用的 AI 推理运行时。Consumer 提交 Intent、能力下限、
 延迟、位置、隐私和回退约束；Runtime 负责选择 Provider 与 Deployment，并处理排队、配额、
 模型驻留、取消、故障切换和执行记录。
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: bumpY
+    nodeSpacing: 26
+    rankSpacing: 11
+    padding: 5
+---
+flowchart TB
+    accTitle: 一次推理请求的路径
+    accDescr: 本机应用提交 Intent 和约束。本机 inferd 授权和调度，从本机、已配对节点或云端选择一个符合约束的 Deployment。
+    app["<b>本机应用</b><br/><small>Intent + 约束</small>"]:::plain --> runtime("<b>本机 inferd</b><br/><small>授权 · 路由 · 调度</small>"):::control
+    runtime --- choice["<small>按约束择一</small>"]:::plain --- junction((·)):::junction
+    junction --- local(["本机"]):::target
+    junction --- paired(["已配对节点"]):::target
+    junction --- cloud(["云端"]):::target
+
+    classDef plain fill:transparent,stroke:none;
+    classDef control fill:#fbede6,stroke:#b8674a,color:#48291f,stroke-width:1.25px;
+    classDef junction fill:#a35238,stroke:#a35238,color:#a35238,font-size:2px;
+    classDef target fill:transparent,stroke:#8c8d93,font-size:14px;
+    linkStyle default stroke:#787983,stroke-width:1.2px;
+```
+
+例如，要求 `local_only` 的请求只从本机 Deployment 中选路。
 
 项目只统一控制平面。文本、音频和视觉能力保留各自的类型化协议，不被包装成通用的
 JSON 或 Tensor 接口。`infer-runtime` 也不提供模型市场、Agent 编排或具体 AI 产品功能。
@@ -17,10 +42,10 @@ JSON 或 Tensor 接口。`infer-runtime` 也不提供模型市场、Agent 编排
 | --- | --- | --- |
 | 文本 | Responses 风格的普通请求与 SSE、本地加密 background；本地、云端和订阅式 Provider | `infer.responses@20260812.1` 已冻结；订阅桥仍为 experimental |
 | 音频 | 转写、强制对齐、语音合成、声音生成、声音克隆、AudioSet 事件检测和 audio-text retrieval | 基础音频与事件检测合同稳定；流式和部分生成、检索能力仍为 experimental |
-| 视觉 | ONNX/Core ML Provider；人脸检测与向量、图文向量、点击式主体分割和人脸解析 | 当前均为范围受限的 experimental 能力；部分权重仅限研究用途 |
+| 视觉 | Ollama 图片描述与闭集分类复核，ONNX/Core ML 人脸检测与向量、图文向量、点击式主体分割和人脸解析 | 当前均为范围受限的 experimental 能力，部分权重仅限研究用途 |
 | 调度 | Intent 路由、优先队列、deadline、cancel、retry/fallback、熔断和配额 | 已形成可运行闭环 |
 | 本地资源 | Ollama/ONNX 生命周期、压力采样、加载基准、eviction 建议和维护租约 | 自动 eviction 默认关闭 |
-| 可信节点 | 显式配对的远程文本 Deployment、双向 TLS、在线候选过滤、租约与取消 | 仅 Unix 上的非流式文本；experimental，同机 A/B/C 验收通过 |
+| 可信节点 | 显式配对的远程文本与 Apple 原生图片 Deployment、双向 TLS、在线候选过滤、租约与取消 | Unix 非流式文本与有大小限制的 Apple 原生图片均为 experimental，文本已通过同机 A/B/C 验收 |
 | 接入与运维 | per-App ACL、managed credential、Infra Discovery、状态接口和 Web Console | 供本机 Consumer 与 Operator 使用 |
 
 具体模型和 Provider 由本机配置决定。仓库不附带模型文件，也不维护开发机上的模型清单。
@@ -28,7 +53,7 @@ JSON 或 Tensor 接口。`infer-runtime` 也不提供模型市场、Agent 编排
 
 ![Infer Console 运行总览（合成演示数据）](docs/images/console-overview-demo.png)
 
-*截图中的 Provider、Deployment、指标和实例身份均为合成演示数据。*
+*本文两张 Console 截图均使用合成演示数据。*
 
 ## 快速启动
 
@@ -98,9 +123,15 @@ python3 tools/smoke_trusted_nodes.py --report /tmp/infer-node-smoke.json
 
 ## Web Console
 
-Console 提供总览、统计、任务、模型与资源、Apps 与访问、日志和配置页面，可用于查看运行状态、
-管理模型生命周期、创建 Consumer credential 和应用配置。资源控制与凭证管理只向 Operator 开放；
-普通 Consumer 只能访问自己的任务。
+Console 的顶部导航包含总览、统计、任务、模型与资源、Apps 与访问、日志和配置。浅色和深色主题
+随系统切换。
+
+总览显示 inferd 状态、本次运行的任务指标和主机资源。总览和统计都展示近 24 小时任务走势、
+成功耗时 p95 和当前未结配额预留。任务历史跨重启保留。统计页还显示当前并发、排队，以及
+按 App 和 Provider 汇总的已结算用量。
+
+模型与资源页可以按 Intent、评估档位和执行位置筛选 Deployment。Operator 可管理模型生命周期、
+创建 Consumer 凭证和应用配置。普通 Consumer 只能访问自己的任务。
 
 浏览器只接收随机生成的 Console session proof，不接收 `local-operator` bearer credential。
 

@@ -60,8 +60,7 @@ use infer_provider::{
 use infer_resource::{ModelReservation, ResourceError, ResourceManager};
 use infer_store::{
     ActiveReservation, AttemptReservation, AuditEvent, AuditEventInput, ConfigSnapshot,
-    ExecutionOrigin, QuotaLimits, QuotaResource, Store, StoreError, TelemetryBucket,
-    TelemetryWindow, UsageLedgerEntry,
+    ExecutionOrigin, QuotaLimits, QuotaResource, Store, StoreError, UsageLedgerEntry,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -265,6 +264,8 @@ pub enum RuntimeError {
     BackgroundAttemptBudgetExhausted,
     #[error("durable background blocking task failed")]
     BackgroundTaskFailed,
+    #[error("operator observation unavailable")]
+    ObservationTaskFailed,
     #[error(transparent)]
     Payload(#[from] PayloadError),
     #[error("request deadline expired")]
@@ -1383,34 +1384,6 @@ impl Runtime {
         })
     }
 
-    /// Durable terminal-Job aggregates for the operator Console. This is a
-    /// separate lifetime from `metrics()`: process counters intentionally
-    /// reset at daemon start, while this projection survives restarts.
-    pub fn telemetry(&self, range: TelemetryRange) -> Result<TelemetryWindow, RuntimeError> {
-        let (window_ms, bucket_width_ms) = range.dimensions();
-        match &self.store {
-            Some(store) => Ok(store.telemetry_window(window_ms, bucket_width_ms)?),
-            None => {
-                let ends_at_ms = unix_time_ms();
-                let starts_at_ms = ends_at_ms.saturating_sub(window_ms);
-                Ok(TelemetryWindow {
-                    window_started_at_ms: starts_at_ms,
-                    window_ends_at_ms: ends_at_ms,
-                    bucket_width_ms,
-                    buckets: (0..(window_ms / bucket_width_ms))
-                        .map(|index| TelemetryBucket {
-                            started_at_ms: starts_at_ms + index * bucket_width_ms,
-                            succeeded: 0,
-                            failed: 0,
-                            cancelled: 0,
-                            expired: 0,
-                        })
-                        .collect(),
-                })
-            }
-        }
-    }
-
     /// Safe, operator-visible provider inventory. Credentials are represented
     /// only by `configured`; environment variable names and values remain out
     /// of this control response.
@@ -2326,39 +2299,51 @@ impl Runtime {
         {
             Ok(reservation) => reservation,
             Err(NodeCapacityError::Cancelled) => {
-                self.mark(&prepared.job_id, JobState::Cancelled, None)
-                    .await?;
-                self.metrics.cancelled();
+                if self
+                    .mark(&prepared.job_id, JobState::Cancelled, None)
+                    .await?
+                {
+                    self.metrics.cancelled();
+                }
                 return Err(RuntimeError::Cancelled);
             }
             Err(NodeCapacityError::DeadlineExpired) => {
-                self.mark(
-                    &prepared.job_id,
-                    JobState::Expired,
-                    Some("request deadline expired during node-capacity admission".into()),
-                )
-                .await?;
-                self.metrics.expired();
+                if self
+                    .mark(
+                        &prepared.job_id,
+                        JobState::Expired,
+                        Some("request deadline expired during node-capacity admission".into()),
+                    )
+                    .await?
+                {
+                    self.metrics.expired();
+                }
                 return Err(RuntimeError::DeadlineExpired);
             }
             Err(NodeCapacityError::QueueFull) => {
-                self.mark(
-                    &prepared.job_id,
-                    JobState::Failed,
-                    Some("execution queue is full".into()),
-                )
-                .await?;
-                self.metrics.queue_rejected();
+                if self
+                    .mark(
+                        &prepared.job_id,
+                        JobState::Failed,
+                        Some("execution queue is full".into()),
+                    )
+                    .await?
+                {
+                    self.metrics.queue_rejected();
+                }
                 return Err(RuntimeError::QueueFull);
             }
             Err(error) => {
-                self.mark(
-                    &prepared.job_id,
-                    JobState::Failed,
-                    Some("node-wide local capacity is unavailable".into()),
-                )
-                .await?;
-                self.metrics.failed();
+                if self
+                    .mark(
+                        &prepared.job_id,
+                        JobState::Failed,
+                        Some("node-wide local capacity is unavailable".into()),
+                    )
+                    .await?
+                {
+                    self.metrics.failed();
+                }
                 return Err(RuntimeError::NodeCapacity(error));
             }
         };
@@ -2368,13 +2353,16 @@ impl Runtime {
                 _model: reservation,
             }),
             Err(error) => {
-                self.mark(
-                    &prepared.job_id,
-                    JobState::Failed,
-                    Some("local model lifecycle is transitioning".into()),
-                )
-                .await?;
-                self.metrics.failed();
+                if self
+                    .mark(
+                        &prepared.job_id,
+                        JobState::Failed,
+                        Some("local model lifecycle is transitioning".into()),
+                    )
+                    .await?
+                {
+                    self.metrics.failed();
+                }
                 Err(RuntimeError::Resource(error))
             }
         }
@@ -2405,29 +2393,38 @@ impl Runtime {
                 Ok(permit)
             }
             Err(SchedulerError::QueueFull) => {
-                self.mark(
-                    &prepared.job_id,
-                    JobState::Failed,
-                    Some("provider queue is full".into()),
-                )
-                .await?;
-                self.metrics.queue_rejected();
+                if self
+                    .mark(
+                        &prepared.job_id,
+                        JobState::Failed,
+                        Some("provider queue is full".into()),
+                    )
+                    .await?
+                {
+                    self.metrics.queue_rejected();
+                }
                 Err(RuntimeError::QueueFull)
             }
             Err(SchedulerError::DeadlineExpired) => {
-                self.mark(
-                    &prepared.job_id,
-                    JobState::Expired,
-                    Some("request deadline expired before execution started".into()),
-                )
-                .await?;
-                self.metrics.expired();
+                if self
+                    .mark(
+                        &prepared.job_id,
+                        JobState::Expired,
+                        Some("request deadline expired before execution started".into()),
+                    )
+                    .await?
+                {
+                    self.metrics.expired();
+                }
                 Err(RuntimeError::DeadlineExpired)
             }
             Err(SchedulerError::Cancelled) => {
-                self.mark(&prepared.job_id, JobState::Cancelled, None)
-                    .await?;
-                self.metrics.cancelled();
+                if self
+                    .mark(&prepared.job_id, JobState::Cancelled, None)
+                    .await?
+                {
+                    self.metrics.cancelled();
+                }
                 Err(RuntimeError::Cancelled)
             }
             Err(SchedulerError::Unavailable) => Err(RuntimeError::ProviderUnavailable(
@@ -3853,7 +3850,33 @@ mod tests {
             Some(ExecutionOrigin::Other)
         );
         assert!(accounting.active_reservations.is_empty());
+        // The window's upper bound is exclusive, including at millisecond ties.
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let telemetry = runtime.telemetry(TelemetryRange::LastDay).await.unwrap();
         let observer = runtime.observer_snapshot().await.unwrap();
+        let reliability = &observer.extensions["infer-runtime"]["reliability_24h"];
+        assert_eq!(
+            reliability,
+            &serde_json::to_value(telemetry.reliability).unwrap()
+        );
+        assert_eq!(reliability["terminal"]["succeeded"], 1);
+        assert_eq!(reliability["success_latency"]["samples"], 1);
+        assert!(reliability["success_latency"]["p95_ms"].is_number());
+        assert_eq!(reliability["reservations"]["outstanding"], 0);
+        assert!(reliability["reservations"]["oldest_age_ms"].is_null());
+        let p95 = observer
+            .metrics
+            .iter()
+            .find(|metric| metric.id == "infer.workload.success_latency_p95_24h")
+            .unwrap();
+        assert_eq!(p95.window_seconds, Some(86_400));
+        assert_eq!(p95.unit.as_deref(), Some("ms"));
+        assert!(
+            !observer
+                .metrics
+                .iter()
+                .any(|metric| metric.id == "infer.budget.oldest_reservation_age")
+        );
         let usage_daily = &observer.extensions["infer-runtime"]["usage_daily"];
         assert_eq!(usage_daily["schema"], "infer-runtime.usage.daily");
         assert_eq!(usage_daily["schema_version"], "20260813.3");

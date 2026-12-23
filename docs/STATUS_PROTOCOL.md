@@ -141,6 +141,30 @@ never included in Infra Discovery.
 The snapshot never exposes Job IDs, payloads, request metadata, raw provider
 errors, credentials, filesystem paths, or the full accounting ledger.
 
+### Job reliability and reservations
+
+`extensions.infer-runtime.reliability_24h` is a rolling, persistent Job summary.
+`window_started_at_ms` is inclusive and `window_ends_at_ms` is exclusive, both Unix
+milliseconds. `terminal` counts `succeeded`, `failed`, `cancelled`, and `expired`
+Jobs by the persisted terminal snapshot's update time. `expired` represents the
+Job deadline. A provider error that ends in `failed` contributes to `failed`.
+
+`success_latency.samples` counts successful Jobs with valid creation and update
+timestamps. `p95_ms` is the nearest-rank 95th percentile of the elapsed time between
+those timestamps, including queue time and retries. It is `null` with zero samples.
+`reservations` reports the point-in-time `outstanding` count and `oldest_age_ms`
+across all unsettled quota reservations, including $0 estimates and reservations
+created before the window. The age is `null` when the outstanding count is zero.
+The whole object is `null` when the durable observation is unavailable.
+
+`infer.workload.jobs_{succeeded,failed,cancelled,expired}_24h`,
+`infer.workload.success_latency_samples_24h`, and `infer.workload.success_latency_p95_24h`
+are gauges with `window_seconds: 86400`. `infer.budget.oldest_reservation_age`
+is a point-in-time gauge. The latency and age gauges use `unit: "ms"` and are
+omitted when their values are absent. Use these as observations of recent outcomes
+and accounting backlog. The 24-hour projection is cached for 30 seconds after
+collection.
+
 ### Daily model usage extension
 
 `extensions.infer-runtime.usage_daily` is an additive, same-user infrastructure

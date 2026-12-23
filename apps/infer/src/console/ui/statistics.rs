@@ -107,7 +107,7 @@ fn render_summary(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
         succeeded as f64 / completed as f64
     };
     let latest = state.statistics.latest();
-    let (cost, tokens, estimates) = ledger_totals(&state.snapshot.budget.value);
+    let totals = ledger_totals(&state.snapshot.budget.value);
     if area.width < 110 {
         let compact = vec![
             Line::from(format!(
@@ -133,8 +133,13 @@ fn render_summary(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
                     .unwrap_or_else(|| "—".into()),
                 state.statistics.len()
             )),
-            Line::from(format!(
-                "ledger cost=${cost:.6}  tokens={tokens}  estimated-entries={estimates}"
+            Line::from(totals.map_or_else(
+                || "Budget summary unavailable".to_owned(),
+                |(cost, tokens, estimates)| {
+                    format!(
+                        "ledger cost=${cost:.6}  tokens={tokens}  estimated-entries={estimates}"
+                    )
+                },
             )),
         ];
         frame.render_widget(
@@ -197,18 +202,23 @@ fn render_summary(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
         chunks[1],
     );
 
-    let accounting = vec![
-        Line::from(vec![
-            Span::styled("cost      ", Style::default().fg(MUTED)),
-            Span::raw(format!("${cost:.6}")),
-        ]),
-        Line::from(vec![
-            Span::styled("tokens    ", Style::default().fg(MUTED)),
-            Span::raw(tokens.to_string()),
-            Span::styled("   estimated entries  ", Style::default().fg(MUTED)),
-            Span::raw(estimates.to_string()),
-        ]),
-    ];
+    let accounting = totals.map_or_else(
+        || vec![Line::from("Budget summary unavailable")],
+        |(cost, tokens, estimates)| {
+            vec![
+                Line::from(vec![
+                    Span::styled("cost      ", Style::default().fg(MUTED)),
+                    Span::raw(format!("${cost:.6}")),
+                ]),
+                Line::from(vec![
+                    Span::styled("tokens    ", Style::default().fg(MUTED)),
+                    Span::raw(tokens.to_string()),
+                    Span::styled("   estimated entries  ", Style::default().fg(MUTED)),
+                    Span::raw(estimates.to_string()),
+                ]),
+            ]
+        },
+    );
     frame.render_widget(
         Paragraph::new(accounting).block(panel("Stored usage ledger totals")),
         chunks[2],
@@ -246,37 +256,13 @@ fn metric(metrics: Option<&Value>, key: &str) -> u64 {
         .unwrap_or_default()
 }
 
-fn ledger_totals(budget: &Option<Value>) -> (f64, u64, usize) {
-    budget
-        .as_ref()
-        .and_then(|value| value.get("usage_ledger"))
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .fold((0.0, 0_u64, 0_usize), |(cost, tokens, estimates), entry| {
-                    (
-                        cost + entry
-                            .get("amount_usd")
-                            .and_then(Value::as_f64)
-                            .unwrap_or_default(),
-                        tokens.saturating_add(
-                            entry
-                                .get("total_tokens")
-                                .and_then(Value::as_u64)
-                                .unwrap_or_default(),
-                        ),
-                        estimates
-                            + usize::from(
-                                entry
-                                    .get("estimated")
-                                    .and_then(Value::as_bool)
-                                    .unwrap_or(false),
-                            ),
-                    )
-                })
-        })
-        .unwrap_or_default()
+fn ledger_totals(budget: &Option<Value>) -> Option<(f64, u64, u64)> {
+    let totals = budget.as_ref()?.get("totals")?;
+    Some((
+        totals["amount_usd"].as_f64()?,
+        totals["total_tokens"].as_u64()?,
+        totals["estimated_entries"].as_u64()?,
+    ))
 }
 
 #[cfg(test)]
@@ -287,10 +273,10 @@ mod tests {
 
     #[test]
     fn usage_totals_preserve_cost_tokens_and_estimate_evidence() {
-        let budget = Some(json!({"usage_ledger": [
-            {"amount_usd": 0.25, "total_tokens": 100, "estimated": false},
-            {"amount_usd": 0.5, "total_tokens": 50, "estimated": true}
-        ]}));
-        assert_eq!(ledger_totals(&budget), (0.75, 150, 1));
+        let budget = Some(json!({"totals": {
+            "amount_usd": 0.75, "total_tokens": 150, "estimated_entries": 1
+        }}));
+        assert_eq!(ledger_totals(&budget), Some((0.75, 150, 1)));
+        assert_eq!(ledger_totals(&None), None);
     }
 }

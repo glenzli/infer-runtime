@@ -14,44 +14,55 @@ use tokio::{
     task::JoinHandle,
     time::{Instant, MissedTickBehavior, interval_at},
 };
+use tokio_util::sync::CancellationToken;
 
 pub(crate) struct PressureObservation {
-    task: Option<JoinHandle<()>>,
+    stop: CancellationToken,
+    _task: JoinHandle<()>,
 }
 
 impl PressureObservation {
     pub(crate) async fn start(resources: Arc<ResourceManager>, interval: Duration) -> Self {
         resources.refresh_system_pressure().await;
-        let task = tokio::spawn(run(Arc::downgrade(&resources), interval));
-        Self { task: Some(task) }
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(run(Arc::downgrade(&resources), interval, stop.clone()));
+        Self { stop, _task: task }
     }
 
     #[cfg(test)]
     async fn shutdown(mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-            let _ = task.await;
-        }
+        self.stop.cancel();
+        let _ = (&mut self._task).await;
     }
 }
 
 impl Drop for PressureObservation {
     fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
+        self.stop.cancel();
     }
 }
 
-async fn run(resources: Weak<ResourceManager>, refresh_interval: Duration) {
+async fn run(
+    resources: Weak<ResourceManager>,
+    refresh_interval: Duration,
+    stop: CancellationToken,
+) {
     let first_refresh = Instant::now() + refresh_interval;
     let mut interval = interval_at(first_refresh, refresh_interval);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
-        interval.tick().await;
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => break,
+            _ = interval.tick() => {}
+        }
         let Some(resources) = resources.upgrade() else {
             break;
         };
+        if stop.is_cancelled() {
+            break;
+        }
+        // Let an in-flight blocking sample finish before checking for the next tick.
         resources.refresh_system_pressure().await;
     }
 }

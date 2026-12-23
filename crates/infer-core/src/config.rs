@@ -1066,6 +1066,10 @@ impl CoremlSamComputeUnits {
 pub struct DeploymentConfig {
     pub provider: String,
     pub build: String,
+    /// Requires a granted named route and honors the declared execution modes
+    /// without the implicit streaming support of legacy Responses routes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named_only: bool,
     #[serde(default = "default_resource_class")]
     pub resource_class: ResourceClass,
     #[serde(default)]
@@ -3077,7 +3081,7 @@ mod tests {
                 && build.provenance.artifact_sha256.is_some())
         }));
         assert_eq!(
-            config.model_builds["qwen3_5_2b_mlx"].license.status,
+            config.model_builds["qwen3_5_4b_mlx"].license.status,
             ModelLicenseStatus::Unreviewed
         );
         assert_eq!(
@@ -3094,11 +3098,11 @@ mod tests {
         let path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config/infer.example.toml");
         let mut config = RuntimeConfig::load(path).unwrap();
-        let build = config.model_builds.get_mut("qwen3_5_2b_mlx").unwrap();
+        let build = config.model_builds.get_mut("qwen3_5_4b_mlx").unwrap();
         build.provenance.source_kind = ModelSourceKind::RuntimeDownloadable;
         assert!(config.validate().is_err());
 
-        let build = config.model_builds.get_mut("qwen3_5_2b_mlx").unwrap();
+        let build = config.model_builds.get_mut("qwen3_5_4b_mlx").unwrap();
         build.provenance.source_revision = Some("immutable-revision".into());
         build.provenance.artifact_sha256 = Some("a".repeat(64));
         config.validate().unwrap();
@@ -3142,7 +3146,7 @@ mod tests {
             (
                 "codex_agent_gpt_6_sol",
                 "codex_gpt_6_sol_agent",
-                "gpt-6-sol",
+                "gpt-6.2-sol",
             ),
             (
                 "codex_agent_gpt_6_luna",
@@ -3155,7 +3159,7 @@ mod tests {
             assert_eq!(deployment.build, build_id);
             assert_eq!(config.model_builds[build_id].model_id, model_id);
             assert!(
-                config.model_profiles[build_id]
+                config.model_profiles[&config.model_builds[build_id].profile]
                     .ratings
                     .contains_key("agent.file_task")
             );
@@ -3209,7 +3213,7 @@ mod tests {
         config.providers.insert("fake-cloud-vlm".into(), cloud);
         config
             .deployments
-            .get_mut("ollama_qwen3_vl_4b")
+            .get_mut("ollama_qwen3_vl_8b")
             .unwrap()
             .provider = "fake-cloud-vlm".into();
         assert!(config.validate().is_err());
@@ -3306,7 +3310,7 @@ mod tests {
         let mut config = RuntimeConfig::load(path).unwrap();
         let app = config.apps.get_mut("example-local-consumer").unwrap();
         app.routing = Some(crate::AppRoutingConfig {
-            deployment_ids: BTreeSet::from(["ollama_qwen3_5_2b".into()]),
+            deployment_ids: BTreeSet::from(["ollama_qwen3_vl_8b".into()]),
             model_profile_ids: BTreeSet::new(),
             named_deployment_ids: BTreeSet::new(),
             named_model_profile_ids: BTreeSet::new(),
@@ -3332,7 +3336,7 @@ mod tests {
             routing
                 .grant_for("text.proofread")
                 .deployment_ids
-                .contains("ollama_qwen3_5_2b")
+                .contains("ollama_qwen3_vl_8b")
         );
         assert!(
             routing
@@ -3418,7 +3422,7 @@ mod tests {
             edit.named_deployment_ids,
             BTreeSet::from(["codex_gpt_6_luna".into(), "codex_gpt_6_sol".into()])
         );
-        assert!(!edit.allows_named_deployment("codex_gpt_6_1_sol", "codex_gpt_6_1_sol"));
+        assert!(!edit.allows_named_deployment("codex_gpt_6_2_sol", "codex_gpt_6_2_sol"));
         let speech = app.routing.as_ref().unwrap().grant_for("speech.synthesize");
         assert_eq!(
             speech.deployment_ids,
@@ -3610,7 +3614,7 @@ mod tests {
         assert!(config.validate().is_err());
         config.resources.reload_benchmarks.clear();
         config.resources.reload_benchmarks.insert(
-            "ollama_qwen3_5_2b".into(),
+            "ollama_qwen3_5_4b".into(),
             super::ReloadBenchmarkConfig {
                 reload_cost_ms: 0,
                 observed_at_unix_ms: 1,
@@ -3704,7 +3708,7 @@ mod tests {
         config.resources.admission_capacity.cpu_slots = Some(2);
         config
             .deployments
-            .get_mut("ollama_qwen3_5_2b")
+            .get_mut("ollama_qwen3_5_4b")
             .unwrap()
             .resource_estimate
             .cpu_slots = 3;
@@ -3712,7 +3716,7 @@ mod tests {
 
         config
             .deployments
-            .get_mut("ollama_qwen3_5_2b")
+            .get_mut("ollama_qwen3_5_4b")
             .unwrap()
             .resource_estimate
             .cpu_slots = 1;

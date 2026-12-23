@@ -115,7 +115,7 @@ critical_at_or_below_free_memory_percent = 5
 # max_waiting_jobs = 128
 # priority_aging_ms = 10000
 #
-# [deployments.ollama_qwen3_5_2b.resource_estimate]
+# [deployments.ollama_qwen3_5_4b.resource_estimate]
 # cpu_slots = 1
 # unified_memory_mib = 4096
 # accelerator_slots = 1
@@ -679,17 +679,6 @@ required_features = ["voice_clone"]
 default_capability_floor = "foundational"
 default_policy = "local-first"
 
-[model_profiles.qwen3_5_2b]
-family = "qwen3.5"
-
-[model_profiles.qwen3_5_2b.ratings."text.summarize"]
-level = "foundational"
-status = "provisional"
-
-[model_profiles.qwen3_5_2b.ratings."text.proofread"]
-level = "foundational"
-status = "provisional"
-
 [model_profiles.qwen3_5_4b]
 family = "qwen3.5"
 
@@ -710,21 +699,6 @@ level = "foundational"
 status = "provisional"
 
 [model_profiles.qwen3_5_4b.ratings."text.deduplicate"]
-level = "foundational"
-status = "provisional"
-
-[model_profiles.qwen3_vl_4b]
-family = "qwen3-vl"
-
-[model_profiles.qwen3_vl_4b.ratings."multimodal.respond"]
-level = "foundational"
-status = "provisional"
-
-[model_profiles.qwen3_vl_4b.ratings."vision.describe_image"]
-level = "foundational"
-status = "provisional"
-
-[model_profiles.qwen3_vl_4b.ratings."vision.classify_closed_set"]
 level = "foundational"
 status = "provisional"
 
@@ -811,38 +785,21 @@ status = "provisional"
 level = "advanced"
 status = "provisional"
 
-[model_profiles.codex_gpt_5_6_terra]
-family = "gpt-5.6"
+[model_profiles.codex_gpt_6_1_terra]
+family = "gpt-6.1"
 
-[model_profiles.codex_gpt_5_6_terra.ratings."language.respond"]
+[model_profiles.codex_gpt_6_1_terra.ratings."language.respond"]
 level = "expert"
 status = "provisional"
 
-[model_profiles.codex_gpt_5_6_terra.ratings."multimodal.respond"]
+[model_profiles.codex_gpt_6_1_terra.ratings."multimodal.respond"]
 level = "expert"
 status = "provisional"
 
-[model_profiles.codex_gpt_5_6_terra.ratings."reasoning.solve"]
+[model_profiles.codex_gpt_6_1_terra.ratings."reasoning.solve"]
 level = "expert"
 status = "provisional"
 
-[model_profiles.codex_gpt_5_6_sol]
-family = "gpt-5.6"
-
-[model_profiles.codex_gpt_5_6_sol.ratings."language.respond"]
-level = "exceptional"
-status = "provisional"
-
-[model_profiles.codex_gpt_5_6_sol.ratings."reasoning.solve"]
-level = "exceptional"
-status = "provisional"
-
-[model_profiles.codex_gpt_5_6_sol.ratings."multimodal.respond"]
-level = "exceptional"
-status = "provisional"
-
-# GPT-6 entries preserve the existing Luna/Sol routing roles. These are
-# provisional Infer ratings, not a comparison with the GPT-5.6 Builds.
 [model_profiles.codex_gpt_6_luna]
 family = "gpt-6"
 
@@ -866,29 +823,29 @@ status = "provisional"
 level = "capable"
 status = "provisional"
 
-[model_profiles.codex_gpt_6_sol]
-family = "gpt-6"
+[model_profiles.codex_gpt_6_2_sol]
+family = "gpt-6.2"
 
-[model_profiles.codex_gpt_6_sol.ratings."language.respond"]
+[model_profiles.codex_gpt_6_2_sol.ratings."language.respond"]
 level = "exceptional"
 status = "provisional"
 
-[model_profiles.codex_gpt_6_sol.ratings."reasoning.solve"]
+[model_profiles.codex_gpt_6_2_sol.ratings."reasoning.solve"]
 level = "exceptional"
 status = "provisional"
 
-[model_profiles.codex_gpt_6_sol.ratings."multimodal.respond"]
+[model_profiles.codex_gpt_6_2_sol.ratings."multimodal.respond"]
 level = "exceptional"
 status = "provisional"
 
-[model_profiles.codex_gpt_6_sol.ratings."text.edit"]
+[model_profiles.codex_gpt_6_2_sol.ratings."text.edit"]
 level = "foundational"
 status = "provisional"
 
-[model_profiles.codex_gpt_6_sol_agent]
-family = "gpt-6"
+[model_profiles.codex_gpt_6_2_sol_agent]
+family = "gpt-6.2"
 
-[model_profiles.codex_gpt_6_sol_agent.ratings."agent.file_task"]
+[model_profiles.codex_gpt_6_2_sol_agent.ratings."agent.file_task"]
 level = "capable"
 status = "provisional"
 
@@ -899,7 +856,7 @@ family = "gpt-6"
 level = "capable"
 status = "provisional"
 
-[model_profiles.codex_gpt_6_sol.ratings."image.generate"]
+[model_profiles.codex_gpt_6_2_sol.ratings."image.generate"]
 level = "capable"
 status = "provisional"
 
@@ -1254,26 +1211,12 @@ distance_metric = "cosine"
 # normalized into English before CLAP's English-first text tower. This does
 # not expose a reusable translation endpoint or permit cloud fallback.
 [model_builds.clap_htsat_unfused_8fa0f1c6d043_pytorch_mps.local_worker.audio_text_query_normalizer]
-deployment = "ollama_qwen3_5_2b"
+deployment = "ollama_qwen3_5_4b"
 source_language = "zh"
 target_language = "en"
 prompt_revision = "infer.audio.zh-en-short-query@20260815.1"
 max_query_bytes = 512
 max_output_bytes = 1024
-
-[model_builds.qwen3_5_2b_mlx]
-profile = "qwen3_5_2b"
-model_id = "qwen3.5:2b-mlx"
-variant = "mlx"
-input_modalities = ["text"]
-output_modalities = ["text"]
-
-[model_builds.qwen3_5_2b_mlx.provenance]
-source_kind = "provider_managed"
-upstream = "ollama:qwen3.5:2b-mlx"
-
-[model_builds.qwen3_5_2b_mlx.license]
-status = "unreviewed"
 
 [model_builds.qwen3_5_4b_mlx]
 profile = "qwen3_5_4b"
@@ -1287,20 +1230,6 @@ source_kind = "provider_managed"
 upstream = "ollama:qwen3.5:4b-mlx"
 
 [model_builds.qwen3_5_4b_mlx.license]
-status = "unreviewed"
-
-[model_builds.qwen3_vl_4b]
-profile = "qwen3_vl_4b"
-model_id = "qwen3-vl:4b"
-input_modalities = ["text", "image"]
-output_modalities = ["text", "json"]
-features = ["structured_vision_output"]
-
-[model_builds.qwen3_vl_4b.provenance]
-source_kind = "provider_managed"
-upstream = "ollama:qwen3-vl:4b"
-
-[model_builds.qwen3_vl_4b.license]
 status = "unreviewed"
 
 [model_builds.qwen3_vl_8b]
@@ -1362,34 +1291,19 @@ upstream = "codex-subscription:gpt-5.6-luna"
 [model_builds.codex_gpt_5_6_luna_subscription.license]
 status = "unreviewed"
 
-[model_builds.codex_gpt_5_6_terra_subscription]
-profile = "codex_gpt_5_6_terra"
-model_id = "gpt-5.6-terra"
+[model_builds.codex_gpt_6_1_terra_subscription]
+profile = "codex_gpt_6_1_terra"
+model_id = "gpt-6.1-terra"
 variant = "codex-subscription"
 input_modalities = ["text", "image"]
 output_modalities = ["text"]
 features = ["reasoning", "web_search"]
 
-[model_builds.codex_gpt_5_6_terra_subscription.provenance]
+[model_builds.codex_gpt_6_1_terra_subscription.provenance]
 source_kind = "provider_managed"
-upstream = "codex-subscription:gpt-5.6-terra"
+upstream = "codex-subscription:gpt-6.1-terra"
 
-[model_builds.codex_gpt_5_6_terra_subscription.license]
-status = "unreviewed"
-
-[model_builds.codex_gpt_5_6_sol_subscription]
-profile = "codex_gpt_5_6_sol"
-model_id = "gpt-5.6-sol"
-variant = "codex-subscription"
-input_modalities = ["text", "image"]
-output_modalities = ["text"]
-features = ["reasoning", "web_search"]
-
-[model_builds.codex_gpt_5_6_sol_subscription.provenance]
-source_kind = "provider_managed"
-upstream = "codex-subscription:gpt-5.6-sol"
-
-[model_builds.codex_gpt_5_6_sol_subscription.license]
+[model_builds.codex_gpt_6_1_terra_subscription.license]
 status = "unreviewed"
 
 [model_builds.codex_gpt_6_luna_subscription]
@@ -1407,24 +1321,24 @@ upstream = "codex-subscription:gpt-6-luna"
 [model_builds.codex_gpt_6_luna_subscription.license]
 status = "unreviewed"
 
-[model_builds.codex_gpt_6_sol_subscription]
-profile = "codex_gpt_6_sol"
-model_id = "gpt-6-sol"
+[model_builds.codex_gpt_6_2_sol_subscription]
+profile = "codex_gpt_6_2_sol"
+model_id = "gpt-6.2-sol"
 variant = "codex-subscription"
 input_modalities = ["text", "image"]
 output_modalities = ["text", "image"]
 features = ["reasoning", "web_search", "image_generation"]
 
-[model_builds.codex_gpt_6_sol_subscription.provenance]
+[model_builds.codex_gpt_6_2_sol_subscription.provenance]
 source_kind = "provider_managed"
-upstream = "codex-subscription:gpt-6-sol"
+upstream = "codex-subscription:gpt-6.2-sol"
 
-[model_builds.codex_gpt_6_sol_subscription.license]
+[model_builds.codex_gpt_6_2_sol_subscription.license]
 status = "unreviewed"
 
 [model_builds.codex_gpt_6_sol_agent]
-profile = "codex_gpt_6_sol_agent"
-model_id = "gpt-6-sol"
+profile = "codex_gpt_6_2_sol_agent"
+model_id = "gpt-6.2-sol"
 variant = "codex-agent"
 input_modalities = ["text"]
 output_modalities = ["text"]
@@ -1432,7 +1346,7 @@ features = []
 
 [model_builds.codex_gpt_6_sol_agent.provenance]
 source_kind = "provider_managed"
-upstream = "codex-agent:gpt-6-sol"
+upstream = "codex-agent:gpt-6.2-sol"
 
 [model_builds.codex_gpt_6_sol_agent.license]
 status = "unreviewed"
@@ -2004,26 +1918,11 @@ dimensions = 768
 normalized = true
 distance_metric = "cosine"
 
-[deployments.ollama_qwen3_5_2b]
-provider = "ollama-local"
-build = "qwen3_5_2b_mlx"
-resource_class = "light"
-supported_efforts = ["none"]
-estimated_cost_usd = 0.0
-supported_execution_modes = ["unary", "server_stream"]
-
 [deployments.ollama_qwen3_5_4b]
 provider = "ollama-local"
 build = "qwen3_5_4b_mlx"
 resource_class = "standard"
 supported_efforts = ["none"]
-estimated_cost_usd = 0.0
-supported_execution_modes = ["unary", "server_stream"]
-
-[deployments.ollama_qwen3_vl_4b]
-provider = "ollama-local"
-build = "qwen3_vl_4b"
-resource_class = "standard"
 estimated_cost_usd = 0.0
 supported_execution_modes = ["unary", "server_stream"]
 
@@ -2056,17 +1955,9 @@ supported_efforts = ["low", "medium", "high", "xhigh", "max"]
 estimated_cost_usd = 0.0
 supported_execution_modes = ["unary", "server_stream"]
 
-[deployments.codex_gpt_5_6_terra]
+[deployments.codex_gpt_6_1_terra]
 provider = "codex-subscription"
-build = "codex_gpt_5_6_terra_subscription"
-resource_class = "standard"
-supported_efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
-estimated_cost_usd = 0.0
-supported_execution_modes = ["unary", "server_stream"]
-
-[deployments.codex_gpt_5_6_sol]
-provider = "codex-subscription"
-build = "codex_gpt_5_6_sol_subscription"
+build = "codex_gpt_6_1_terra_subscription"
 resource_class = "standard"
 supported_efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
 estimated_cost_usd = 0.0
@@ -2081,14 +1972,27 @@ supported_efforts = ["low", "medium", "high", "xhigh", "max"]
 estimated_cost_usd = 0.0
 supported_execution_modes = ["unary", "server_stream"]
 
-[deployments.codex_gpt_6_sol]
+[deployments.codex_gpt_6_2_sol]
 provider = "codex-subscription"
-build = "codex_gpt_6_sol_subscription"
+build = "codex_gpt_6_2_sol_subscription"
 resource_class = "standard"
 supported_efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
 estimated_cost_usd = 0.0
 supported_execution_modes = ["unary", "server_stream"]
 
+# Installed Shape versions verify this deployment identifier in the Job receipt.
+# Only a granted named request can select it. It uses the same 6.2 Sol build.
+[deployments.codex_gpt_6_sol]
+provider = "codex-subscription"
+build = "codex_gpt_6_2_sol_subscription"
+named_only = true
+resource_class = "standard"
+supported_efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
+estimated_cost_usd = 0.0
+supported_execution_modes = ["unary", "server_stream"]
+
+# Shape verifies the Agent deployment and build identifiers together.
+# The authenticated Agent data plane executes GPT-6.2 Sol with these stable IDs.
 [deployments.codex_agent_gpt_6_sol]
 provider = "codex-agent"
 build = "codex_gpt_6_sol_agent"
@@ -2315,7 +2219,7 @@ max_cost_usd = { min = 0.0, max = 0.0 }
 # Consumers without this table keep ordinary capability routing and cannot
 # submit named requests.
 # [apps.example-local-consumer.routing]
-# deployment_ids = ["ollama_qwen3_5_2b"]
+# deployment_ids = ["ollama_qwen3_5_4b"]
 # model_profile_ids = []
 # named_deployment_ids = []
 # named_model_profile_ids = []
@@ -2327,7 +2231,7 @@ max_cost_usd = { min = 0.0, max = 0.0 }
 # are accepted only when the Consumer names them in `infer.deployment_ids` or
 # `infer.model_profile_ids`; ordinary capability routing never selects them.
 # [apps.example-local-consumer.routing.intents."text.summarize"]
-# deployment_ids = ["ollama_qwen3_5_2b"]
+# deployment_ids = ["ollama_qwen3_5_4b"]
 # model_profile_ids = []
 # named_deployment_ids = []
 # named_model_profile_ids = []
@@ -2539,35 +2443,5 @@ embedding_space = { identity = "embeddinggemma2@1a4ffddb:mlx@3d87e884:processor@
 provider = "embeddinggemma2-local"
 build = "embeddinggemma2_bf16_mlx_1a4ffddb"
 resource_class = "heavy"
-estimated_cost_usd = 0.0
-supported_execution_modes = ["unary"]
-
-# Newly discovered models require explicit deployment admission and App grants.
-# Text-only admission; ratings are provisional until independently evaluated.
-[model_profiles.codex_gpt_6_1_sol]
-family = "gpt-6.1"
-[model_profiles.codex_gpt_6_1_sol.ratings."language.respond"]
-level = "exceptional"
-status = "provisional"
-[model_profiles.codex_gpt_6_1_sol.ratings."reasoning.solve"]
-level = "exceptional"
-status = "provisional"
-[model_builds.codex_gpt_6_1_sol_subscription]
-profile = "codex_gpt_6_1_sol"
-model_id = "gpt-6.1-sol"
-variant = "codex-subscription"
-input_modalities = ["text"]
-output_modalities = ["text"]
-features = ["reasoning"]
-[model_builds.codex_gpt_6_1_sol_subscription.provenance]
-source_kind = "provider_managed"
-upstream = "codex-subscription:gpt-6.1-sol"
-[model_builds.codex_gpt_6_1_sol_subscription.license]
-status = "unreviewed"
-[deployments.codex_gpt_6_1_sol]
-provider = "codex-subscription"
-build = "codex_gpt_6_1_sol_subscription"
-resource_class = "standard"
-supported_efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
 estimated_cost_usd = 0.0
 supported_execution_modes = ["unary"]

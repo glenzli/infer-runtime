@@ -716,14 +716,10 @@ mod tests {
 
     #[test]
     fn bundled_styles_follow_the_system_color_scheme() {
-        assert!(APP_CSS.contains("@media (prefers-color-scheme: light)"));
+        assert!(INDEX_HTML.contains(r#"<meta name="color-scheme" content="light dark">"#));
         assert!(APP_CSS.contains("color-scheme: light dark"));
-        assert!(APP_CSS.contains("--log-bg: #f7f7f6"));
-        assert!(APP_CSS.contains("--accent: #d5d7d8"));
-        assert!(APP_CSS.contains("--accent: #3f4245"));
-        assert!(!APP_CSS.contains("#82f0c5"));
-        assert!(!APP_CSS.contains("#167d60"));
-        assert!(!APP_CSS.contains("gradient("));
+        assert!(APP_CSS.contains("--canvas: light-dark("));
+        assert!(APP_CSS.contains("--text: light-dark("));
         assert!(!ACCESS_JS.contains("localStorage"));
         assert!(!ACCESS_JS.contains("sessionStorage"));
         assert!(ACCESS_JS.contains("全部 Intent（显式 Operator 授权）"));
@@ -746,8 +742,10 @@ mod tests {
 
     #[test]
     fn stack_status_chips_keep_flex_centering() {
-        assert!(APP_CSS.contains(".status-chip { display: inline-flex; align-items: center;"));
-        assert!(APP_CSS.contains(".stack-row strong { display: block; }"));
+        let (_, chip) = APP_CSS.split_once(".status-chip {").unwrap();
+        let (style, _) = chip.split_once('}').unwrap();
+        assert!(style.contains("display: inline-flex;"));
+        assert!(style.contains("align-items: center;"));
         assert!(!APP_CSS.contains(".stack-row strong, .stack-row span"));
     }
 

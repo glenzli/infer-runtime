@@ -185,15 +185,23 @@ fn render_overview(
         right[0],
     );
 
-    let reservation_count = array_len(&state.snapshot.budget, "/active_reservations");
-    let ledger_count = array_len(&state.snapshot.budget, "/usage_ledger");
+    let budget_count = |path| {
+        state
+            .snapshot
+            .budget
+            .value
+            .as_ref()
+            .and_then(|budget| budget.pointer(path))
+            .and_then(Value::as_u64)
+            .map_or_else(|| "—".to_owned(), |value| value.to_string())
+    };
     let providers = array_len(&state.snapshot.providers, "/providers");
     let resources = array_len(&state.snapshot.resources, "/providers");
     let summary = vec![
         kv_line("providers", &providers.to_string()),
         kv_line("native inventories", &resources.to_string()),
-        kv_line("active reservations", &reservation_count.to_string()),
-        kv_line("usage entries", &ledger_count.to_string()),
+        kv_line("active reservations", &budget_count("/active_reservations")),
+        kv_line("usage entries", &budget_count("/totals/entries")),
         endpoint_error_line("providers", &state.snapshot.providers),
         endpoint_error_line("budget", &state.snapshot.budget),
         endpoint_error_line("resources", &state.snapshot.resources),

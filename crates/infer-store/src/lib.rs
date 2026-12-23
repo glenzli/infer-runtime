@@ -6,6 +6,7 @@ mod model_usage;
 mod telemetry;
 
 pub use model_usage::{DailyModelUsage, DailyModelUsageModel, ExecutionOrigin};
+pub use telemetry::{OperatorBudgetSummary, ReliabilityWindow};
 
 use std::{
     collections::BTreeMap,
@@ -19,12 +20,12 @@ use infer_core::{
     QuotaConfig, QuotaLimitConfig,
 };
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 const RATE_WINDOW_MS: i64 = 60_000;
 
 #[derive(Debug, Error)]
@@ -246,6 +247,7 @@ pub struct InterruptedRecovery {
 /// without changing its consistency contract.
 pub struct Store {
     connection: Mutex<Connection>,
+    observation_connection: Option<Mutex<Connection>>,
     config: ConfigSnapshot,
     quota: QuotaLimits,
 }
@@ -266,8 +268,15 @@ impl Store {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
+        let observation_connection = connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(|path| Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY))
+            .transpose()?
+            .map(Mutex::new);
         let store = Self {
             connection: Mutex::new(connection),
+            observation_connection,
             config,
             quota,
         };
@@ -288,6 +297,7 @@ impl Store {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         let store = Self {
             connection: Mutex::new(connection),
+            observation_connection: None,
             config,
             quota,
         };
@@ -962,6 +972,16 @@ impl Store {
         self.connection.lock().map_err(|_| StoreError::Poisoned)
     }
 
+    fn observation_connection(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
+        // A production WAL reader is independent from the admission/settlement
+        // writer. In-memory test stores have no file to open separately.
+        self.observation_connection
+            .as_ref()
+            .unwrap_or(&self.connection)
+            .lock()
+            .map_err(|_| StoreError::Poisoned)
+    }
+
     fn migrate(&self) -> Result<(), StoreError> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
@@ -1125,6 +1145,10 @@ impl Store {
                  ON jobs(app_id, state, priority, created_at_ms DESC, id DESC);
              CREATE INDEX IF NOT EXISTS jobs_created_id
                  ON jobs(created_at_ms DESC, id DESC);
+             CREATE INDEX IF NOT EXISTS jobs_state_updated_created
+                 ON jobs(state, updated_at_ms, created_at_ms);
+             CREATE INDEX IF NOT EXISTS reservations_pending_created_amount
+                 ON reservations(created_at_ms, amount_usd) WHERE state = 'reserved';
              CREATE INDEX IF NOT EXISTS usage_ledger_usage_day_model_origin
                  ON usage_ledger(usage_day, execution_origin, model_id);",
         )?;
@@ -1654,6 +1678,7 @@ mod tests {
             .unwrap();
         let store = Store {
             connection: Mutex::new(connection),
+            observation_connection: None,
             config,
             quota: QuotaLimits::default(),
         };

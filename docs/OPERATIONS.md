@@ -76,8 +76,8 @@ same-origin/CSP 保护。显式创建/轮换的 Consumer token 是唯一例外�
 控制台分为七页：
 
 - **Overview**：连接状态、consumer contract、Job 总量、provider 队列与账本摘要；
-- **Statistics**：本次 Console 会话内有界采样的吞吐、失败、队列、活跃 Attempt
-  和 free-memory 趋势，以及 daemon 累计成功率、队列等待与 SQLite usage ledger 汇总；
+- **Statistics**：近 24 小时的持久化终态、成功耗时 p95、未结配额预留与最长等待，
+  以及当前并发、daemon 累计队列指标和 SQLite usage ledger 汇总；
 - **Jobs**：最近 50 条所有 App 的无 payload Job 元数据（Console 的
   `resource_admin` 身份专用）；可搜索和筛选，打开
   routing/Attempt/error explain，并显式取消非终态 Job；
@@ -108,8 +108,8 @@ Console 忙碌期间若日志超过 transport 容量，会在容量恢复后写�
 
 `inferd` 默认记录非轮询 HTTP 请求的方法、路径、状态和耗时；4xx/5xx 分别进入 warn/error。
 Console 的高频只读轮询只记 debug，避免淹没真正的接入事件。日志不记录 Authorization、
-prompt、音频、response body 或 query string。Statistics 是有界的会话可视化，不是持久
-时序数据库；刷新或关闭页面不会修改 daemon/SQLite 中的权威计数和账本。
+prompt、音频、response body 或 query string。刷新或关闭页面不会修改 daemon/SQLite
+中的权威计数和账本。
 
 进程 ownership 是硬边界：控制台只停止它自己创建的 `inferd`，attach 到外部 daemon
 时 `x/r` 不会影响外部进程；退出控制台会优雅停止所拥有的 Unix 子进程，超时才强制
@@ -117,6 +117,34 @@ prompt、音频、response body 或 query string。Statistics 是有界的会话
 也只保存在当前 Console 进程/浏览器会话的有界内存中，attach 外部 daemon 时无法倒取其 stdout/stderr。
 MLX provider 和队列已可见，但 worker 内部单模型 cache residency 尚未由 daemon 导出；
 在该原生合同存在前，Console 不制造一个推测状态。
+
+### 近 24 小时可靠性与配额预留
+
+总览和统计页显示成功、失败、取消和截止超时四个 Job 终态，以及成功耗时 p95 和样本量。
+窗口按终态快照在 SQLite 中最后写入的时间计算，左闭右开，跨 daemon 重启保留。
+p95 取成功 Job 从初次持久化到终态快照写入的耗时，包含排队和重试。
+样本为零时显示 `—`。历史记录的终态时间来自已有的快照更新时间。
+
+「未结预留」是采样时尚未结算的配额预约数，包括零美元和已经超出图表窗口的预约。
+「最老」从该预约创建时起算。若最老时长异常，先在任务记录里核对 Job、Attempt 和
+对应 Provider，再选择对应的运维处理。此面板仅读取记录。
+
+Console 操作员可用 `GET /infer/v1/telemetry?window=24h` 查看同一快照。
+SQLite 使用索引读取窗口内的终态字段，文件库使用独立 WAL 读连接。状态接口与 Console
+共享 30 秒缓存。Console 的用量表调用 `/infer/v1/budget/summary`，该接口每 30 秒
+至多刷新一次按 App 和 Provider 的汇总。旧 daemon 缺少新投影时，Console 显示不可用。
+按笔查询继续使用 `infer budget` 或 `infer usage`。
+
+### Sol 与 Terra 的订阅部署
+
+已获授权的 App 可使用 `codex_gpt_6_2_sol` 和 `codex_gpt_6_1_terra`。在更新 Runtime 配置时，
+同步更新调用方保存的具名部署。PCP 的维护配置可能在 `sol_deployment_id` 和各操作组的
+`deployment_id` 中分别设置。同一个 Intent 的 App 授权仍控制具名和普通请求。
+
+旧版 Shape 在执行回执中校验 `codex_gpt_6_sol`，文件任务还校验
+`codex_agent_gpt_6_sol` 和构建名 `codex_gpt_6_sol_agent`。这些名称用于兼容已安装的调用方，
+实际执行使用 `gpt-6.2-sol`。普通 Responses 路由使用新部署名，
+旧 Shape Responses 部署只接受已有授权的具名请求。账本记录实际执行的模型。
 
 ## 服务发现恢复
 
@@ -264,11 +292,11 @@ runtime 的版本化配置快照进入 SQLite，因此 benchmark 证据可追溯
 ```text
 POST /infer/v1/resources/eviction/apply
 {
-  "expected_deployment": "ollama_qwen3_5_2b",
+  "expected_deployment": "ollama_qwen3_5_4b",
   "reason": "maintenance-42"
 }
 
-infer apply-eviction ollama_qwen3_5_2b --reason maintenance-42
+infer apply-eviction ollama_qwen3_5_4b --reason maintenance-42
 ```
 
 动作 owner 会先串行化 apply、重新读取 inventory/pressure 并重算计划。若第一目标已
@@ -473,7 +501,7 @@ unavailable，而不是悄悄改为 CPU。
 
 这个 baseline 目前只可作为 English-first 检索实验：`language` 字段只是 Consumer 提供的查询证据，
 不表示模型已通过任何语言的召回评测。中文短查询由已冻结的本地
-`ollama_qwen3_5_2b` / `qwen3_5_2b_mlx` 通过 `infer.audio.zh-en-short-query@20260815.1` 进行专属
+`ollama_qwen3_5_4b` / `qwen3_5_4b_mlx` 通过 `infer.audio.zh-en-short-query@20260815.1` 进行专属
 预处理；它不是通用翻译接口，normalizer 不可用时该分支 fail closed。配置示例登记
 Provider/Build/Deployment 是为了可复现的 operator assembly；它不会
 自动创建 App ACL、不会启用现有 daemon，也不授权 cloud fallback。具体激活门槛及中文限制见
@@ -533,8 +561,8 @@ Ollama 与 ONNX 的原生生命周期控制都是独立的 operator action，不
 POST /infer/v1/resources/<provider_id>/deployments/<deployment_id>/load
 POST /infer/v1/resources/<provider_id>/deployments/<deployment_id>/unload
 
-infer load-model ollama-local ollama_qwen3_5_2b
-infer unload-model ollama-local ollama_qwen3_5_2b
+infer load-model ollama-local ollama_qwen3_5_4b
+infer unload-model ollama-local ollama_qwen3_5_4b
 infer load-model onnx-local onnx_yunet_2026may
 infer unload-model onnx-local onnx_yunet_2026may
 ```
@@ -557,7 +585,7 @@ ONNX 的对应动作创建/释放 Session；公共 Resource Manager 使用同一
 POST /infer/v1/resources/<provider_id>/deployments/<deployment_id>/benchmark-reload
 { "samples": 3, "evidence": "Apple Silicon 本机非驻留 reload，daemon 空闲" }
 
-infer benchmark-model ollama-local ollama_qwen3_5_2b \
+infer benchmark-model ollama-local ollama_qwen3_5_4b \
   --samples 3 --evidence 'Apple Silicon 本机非驻留 reload，daemon 空闲'
 ```
 

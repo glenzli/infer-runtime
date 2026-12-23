@@ -246,7 +246,7 @@ no-fallback；音频最多 25 MiB 且首个 Build 限为 10 decoded seconds。`s
 Consumer 用作模型已支持该语言的质量声明。仅在 capability catalog 宣告
 `infer.audio.embedding@20260815.2`、App 有两个相应 Intent ACL 且 exact Build 已 ready 时调用。
 `language=en` 直接进入 CLAP text tower；`zh`/`zh-*` 只会走 Runtime-owned local short-query
-normalizer，并在响应 `query_normalizer` 回显 `ollama_qwen3_5_2b`、`qwen3_5_2b_mlx`、
+normalizer，并在响应 `query_normalizer` 回显 `ollama_qwen3_5_4b`、`qwen3_5_4b_mlx`、
 `infer.audio.zh-en-short-query@20260815.1` 和 `zh`→`en`。其它语言、normalizer 不可用或其输出不满足
 English-only bounded contract 时返回稳定 provider-unavailable 类错误；Consumer 应保留既有搜索，不应发送
 raw Chinese 给 CLAP。
@@ -607,11 +607,9 @@ curl "$INFER_BASE_URL/infer/v1/vision/classification-reviews" \
 公共响应可增加字段，Consumer 必须忽略未知响应字段；请求始终严格。错误继续按 HTTP status +
 `error.code` 处理，不解析诊断 message。
 
-当前 4B Build 在两条 Intent 上评级 `foundational`、resource class 为 `standard`；8B Build 评级
-`capable`、resource class 为 `heavy`。描述默认 `foundational`，闭集复核默认 `capable`；Consumer 可为
-明确复核请求使用 `infer.capability_floor=capable`，但不得提交 Ollama tag。响应 `provenance` 会披露实际
-provider、deployment、model profile/build、physical model、runtime、schema/prompt revision 与
-可用的 native timing。
+当前两条 Intent 共用 Qwen3-VL 8B。描述默认要求 `foundational`，闭集复核默认要求
+`capable`。8B 满足两种要求，按需加载。响应 `provenance` 会披露实际 Provider、Deployment、
+模型构建、物理模型、schema 与 prompt 版本，以及可用的执行耗时。
 
 两条路由都强制 `local_only`、`offline_required=true`、`fallback=none`。`background` 只是调度
 优先级，不表示请求可跨重启恢复；Shadow 等 Consumer 继续拥有扫描 checkpoint、resubmit、
@@ -629,16 +627,12 @@ Codex App Server 在 Runtime 中是一个 `placement=cloud`、`access_class=subs
 Provider；本机 stdio 只是 transport。一个登录会话当前发现 Sol、Terra、Luna 等多个上游模型，
 但 Consumer 仍然请求 Intent，不得提交这些物理模型名。Runtime 按静态准入的 Deployment 路由，
 不会因为 `model/list` 出现新模型就自动开放。
-示例配置已为 `gpt-6-sol` 和 `gpt-6-luna` 增加独立 Deployment，保留原有 GPT-5.6
-Deployment 和 App 的显式路由授权。新模型的能力评级为 provisional；当前 Codex
-`model/list` 分别报告 Sol 支持 `low` 到 `ultra`、Luna 支持 `low` 到 `max`，均支持文本和
-图片输入。订阅桥接在执行前再次核对当前模型清单和 effort；模型缺席时不会自动替换成另一模型。
-Shape 的 tracked example 和本机配置对 `text.edit` 与 `image.generate` 保留原有默认 Deployment，
-并把 GPT-6 Luna/Sol 仅列为显式 `named_deployment_ids`。Shape 云端文本请求须显式指定
-`reasoning.effort=low`，因为该 Intent 的本地默认 `none` 不满足 GPT-6 Build；图片请求
-须使用 `image_generation` tool，且 GPT-6 Build 声明 image 输出和对应 feature。
-2026-09-23 的 Shape 凭据短样例分别核对了两条文本路由和两条单图 PNG 路由的成功 Job；
-评级维持 provisional，不推断质量排名或未来登录态可用性。
+示例配置中的 Sol 和 Terra 分别是 `gpt-6.2-sol`、`gpt-6.1-terra`。签入的订阅目录可用于
+核对可用性、文本和图片输入，以及 `low` 至 `ultra` 六档 effort。Infer 的能力评级仍为
+provisional。客户端可以从自己的模型目录取得已经授权的部署名，再按 Intent 具名提交。
+旧版 Shape 使用固定的部署名校验回执，该名称仍可通过 Shape 的具名授权选择同一个 6.2 Sol 构建。
+Shape 云端文本请求需要显式提供 `reasoning.effort=low` 或更高的受支持档位。图片生成还需要
+对应工具授权和 `image_generation` 能力。
 
 Runtime 每小时读取一次完整的 Codex 模型清单；新请求遇到尚未尝试观测或上次尝试已过一小时的
 订阅 Provider 时也会尝试读取。Console 的自动展示读取同样按小时限频；运营者打开
@@ -649,13 +643,13 @@ Console 标为“上游持续缺席”；读取清单失败只标记观测错误
 期间发现模型刚刚消失时，本次 Attempt 报明确的模型缺席错误，下一次路由立即重新观测。
 
 运营者可以在 App 的 Intent 路由授权中显式配置
-`successor_deployments = { codex_gpt_5_6_sol = "codex_gpt_6_sol" }`。源和继任
+`successor_deployments = { current_route = "approved_successor_route" }`。源和继任
 Deployment 都必须已向该 App 授权；只有 Consumer 命名源 Deployment、源模型已被完整
 清单确认缺席，且该请求选择 `infer.fallback=equivalent` 或
 `allow_lower_capability` 时，Runtime 才把继任项加入命名候选。能力、effort、placement、
 费用、App ACL 等硬约束仍会逐项校验。未配置或未请求 fallback 时，命名缺席返回明确错误；
 上游 `upgrade` 仅作为 Console 建议，不会自动成为路由。实际选中的 Deployment 仍记录在
-Job/Attempt 中。当前示例和本机配置不预设 5.6 Sol 与 6 Sol 等价，也没有启用这条映射。
+Job/Attempt 中。示例配置未启用继任映射。
 
 普通 App 默认只有 `standard` access class。需要使用订阅 Provider 的 App 必须由 operator 在
 配置中显式授权，同时保留最小 Intent 与 cloud placement 上限：
